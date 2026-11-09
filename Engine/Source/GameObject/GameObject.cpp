@@ -9,7 +9,11 @@ EngineCore::General::GameObject::GameObject() {}
 
 EngineCore::General::GameObject::~GameObject() = default;
 
-void EngineCore::General::GameObject::Update() {}
+void EngineCore::General::GameObject::Update() {
+    for (auto &component : m_Components) {
+        component->Update();
+    }
+}
 
 void EngineCore::General::GameObject::Draw() {
 	// グローバル描画順ソート（RenderSystem）に移行したため、ここでは何もしません
