@@ -1179,13 +1179,7 @@ void EngineCore::Render::RenderManager::BeginForwardOpaquePass() {
 void EngineCore::Render::RenderManager::BeginForwardTransparentPass() {
     RENDER_TARGET* lightedColorBuffer = m_RenderTargetManager.GetLightedColorBuffer();
 
-	{
-        D3D12_RESOURCE_BARRIER barriers[2];
-        barriers[0] = CD3DX12_RESOURCE_BARRIER::Transition(
-            lightedColorBuffer->Resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
-            D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        m_GraphicsCommandList->ResourceBarrier(1, barriers);
-    }
+
 
 
     if (m_RenderTargetManager.GetCurrentTarget() ==
@@ -1219,15 +1213,6 @@ void EngineCore::Render::RenderManager::BeginForwardTransparentPass() {
     m_GraphicsCommandList->RSSetViewports(1, &gbufferViewport);
     m_GraphicsCommandList->RSSetScissorRects(1, &gbufferScissor);
 
-	// 出口契約: LightedColor は RENDER_TARGET、PostProcessBuffer1 は
-    // PSR（待機状態）
-    {
-        D3D12_RESOURCE_BARRIER barriers[2];
-        barriers[0] = CD3DX12_RESOURCE_BARRIER::Transition(
-            lightedColorBuffer->Resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-            D3D12_RESOURCE_STATE_RENDER_TARGET);
-        m_GraphicsCommandList->ResourceBarrier(1, barriers);
-    }
 }
 
 void RenderManager::FrameEnd() {
