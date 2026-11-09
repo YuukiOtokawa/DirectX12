@@ -10,6 +10,7 @@
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "Editor/Component/EditorCameraController.h"
 #include "Engine/Source/Asset/MeshAsset.h"
+#include "Engine/Source/Input/Input.h"
 #include "Tools/AssetPipeline/ModelImporter.h"
 
 namespace Editor {
@@ -88,6 +89,10 @@ namespace Editor {
 		renderManager.DrawGeometryBegin();
 
 		m_ImGuiController.BeginFrame();
+
+		// ゲームへの入力は、Game View にフォーカスがあるときだけ（GameViewWindowController が true に戻す）
+		// ここで決めた値が次フレームの Engine::Update で使われる
+		EngineCore::Input::SetEnabled(false);
 
 		m_WindowManager.Draw();
 		m_WindowManager.DrawWindows();
