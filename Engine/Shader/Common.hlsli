@@ -39,10 +39,11 @@ cbuffer SubsetConstantBuffer : register(b3)
     {
         float4 BaseColor;
         float4 EmissionColor; // [HDR] [Default(0,0,0,1)] "Emission Color"
-        float Metallic;
-        float Specular;
-        float Roughness;
-        float NormalWeight;
+        // 既定値の指定がないと0になり、Material.cpp の初期値より優先される（ShaderMetadata.cpp が行末コメントを読む）
+        float Metallic;       // [Default(0)]
+        float Specular;       // [Default(0.5)]
+        float Roughness;      // [Default(0.5)]
+        float NormalWeight;   // [Default(1)]
     } Material;
 };
 #endif
