@@ -34,10 +34,23 @@ private: \
 
 	protected:
 		GameObject* m_Owner = nullptr;
+	private:
+		bool m_IsStarted = false;
 	public:
 		virtual ~Component() = default;
 		virtual void Start();
 		virtual void Update();
+
+		// まだなら Start を1回だけ呼ぶ。GameObject の更新ループが Update の直前に呼ぶ
+		void ExecStart() {
+			if (m_IsStarted) {
+				return;
+			}
+			// Start の中で再び呼ばれても2回目にならないよう、先に済みにする
+			m_IsStarted = true;
+			Start();
+		}
+		bool IsStarted() const { return m_IsStarted; }
 
 		virtual void Draw() {}
 		virtual DrawOrder GetDrawOrder() const { return DrawOrder::Default; }

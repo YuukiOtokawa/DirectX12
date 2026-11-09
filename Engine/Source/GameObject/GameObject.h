@@ -30,7 +30,7 @@ namespace EngineCore::General {
 		const std::vector<std::unique_ptr<Component>>& GetComponents() const;
 		void ExecUpdate() {
 			if (!m_IsStarted) {
-				//Start();
+				// コンポーネントの Start は各コンポーネントが初めて Update される直前に呼ぶ（GameObject::Update）
 				m_IsStarted = true;
 			}
 			if (m_IsActive) {

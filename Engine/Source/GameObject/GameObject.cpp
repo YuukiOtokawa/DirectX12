@@ -10,7 +10,15 @@ EngineCore::General::GameObject::GameObject() {}
 EngineCore::General::GameObject::~GameObject() = default;
 
 void EngineCore::General::GameObject::Update() {
-    for (auto &component : m_Components) {
+    // Update の中で AddComponent されると配列が伸びるので、添字で回す
+    // 途中で追加されたコンポーネントは、次のフレームから Start / Update する
+    const size_t count = m_Components.size();
+    for (size_t i = 0; i < count; ++i) {
+        Component* component = m_Components[i].get();
+        if (!component) {
+            continue;
+        }
+        component->ExecStart();
         component->Update();
     }
 }
