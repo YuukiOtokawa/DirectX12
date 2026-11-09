@@ -27,6 +27,8 @@ namespace EngineCore::ResourcePath {
 	// 参照先ディレクトリを前に付けたパスを返す
 	ENGINE_API std::string Asset(const std::string& fileName);
 	ENGINE_API std::string Shader(const std::string& fileName);
+	// Lua スクリプト。Repository: Assets\Scripts\、Distribution: Resource\Script\（配布時のコピーはスクリプト機能の Phase 5 で行う）
+	ENGINE_API std::string Script(const std::string& fileName);
 
 	// ツール exe が出力するファイルのパス。元ファイルのパスの拡張子を置き換えて作る
 	// 例: "Resource/Shader/Bloom.hlsl" と "pixBlurH" → "Resource/Shader/Bloom.pixBlurH.cso"
