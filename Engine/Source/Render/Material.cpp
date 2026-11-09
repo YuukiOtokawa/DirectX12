@@ -14,7 +14,7 @@ namespace EngineCore::Render {
         , m_EmissionColor(0.0f, 0.0f, 0.0f, 1.0f)
         , m_Metallic(0.0f)
         , m_Specular(0.5f)
-        , m_Roughness(1.0f)
+        , m_Roughness(0.5f)
         , m_NormalWeight(1.0f)
     {
         m_PropertyBuffer.resize(sizeof(MaterialConstant));
@@ -30,7 +30,7 @@ namespace EngineCore::Render {
         , m_EmissionColor(0.0f, 0.0f, 0.0f, 1.0f)
         , m_Metallic(0.0f)
         , m_Specular(0.5f)
-        , m_Roughness(1.0f)
+        , m_Roughness(0.5f)
         , m_NormalWeight(1.0f)
     {
         m_PropertyBuffer.resize(sizeof(MaterialConstant));

@@ -1,8 +1,8 @@
 # G-Bufferの整理
 
-- 状態: 段階1 実装確認済み（コミット `09700e0`） / 段階2 実装確認済み（未コミット） / 段階3 提案
+- 状態: 段階1 実装確認済み（コミット `09700e0`） / 段階2・2.5 実装確認済み（コミット `374724d`） / 段階3 実装済み・ユーザー確認待ち（未コミット）
 - 更新日: 2026-11-04
-- 動作検証: 段階1・2は実施済み（条件と結果は「受け入れ条件と検証」）。段階3は未実施
+- 動作検証: 段階1・2・2.5は実施済み（条件と結果は「受け入れ条件と検証」）。段階3は未実施
 - 関連資料: [TODO.md](../../TODO.md)「PositionBufferを深度バッファに切り替える・G-Bufferの整理」
 
 ## 進捗
@@ -10,9 +10,9 @@
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
 | 1 | PositionBufferを廃止し、Deferredで深度からワールド座標を復元する | 実装確認済み（コミット `09700e0`） |
-| 2 | G-Buffer 4枚のフォーマットを見直してメモリと帯域を減らす | 実装確認済み（未コミット） |
-| 2.5 | `EmissionColor` の既定値を (0,0,0,1) にする（地面の白飛びの修正） | 実装済み・ユーザー確認待ち（未コミット） |
-| 3 | GeometryのARM（AO/Roughness/Metallic）書き込みのずれと、float プロパティの既定値を直す | 提案 |
+| 2 | G-Buffer 4枚のフォーマットを見直してメモリと帯域を減らす | 実装確認済み（コミット `374724d`） |
+| 2.5 | `EmissionColor` の既定値を (0,0,0,1) にする（地面の白飛びの修正） | 実装確認済み（コミット `374724d`） |
+| 3 | GeometryのARM（AO/Roughness/Metallic）書き込みのずれと、float プロパティの既定値を直す | 実装済み・ユーザー確認待ち（未コミット） |
 
 段階2の作業項目:
 
@@ -76,16 +76,25 @@ Deferredのジオメトリパス（G-Buffer）を整理し、GPUメモリと帯�
 TODOにある「float2個分の余り」は、この案では残らない（空くのはColorとMaterialのaチャンネル8bitのみ）。
 ベロシティなどfloat2が必要になったら、専用の `RG16F` を追加する。Normalを `RGBA16F` のままにしてba成分を空ける案もあるが、使い道が決まるまでは約8MB多く使う。
 
-### 段階3の案（提案）
+### 段階3（実装済み）
 
-Geometryの書き込みを、Deferredの読み方（r=AO、g=Roughness、b=Metallic）に合わせる。
+Geometryの書き込みを、Deferredの読み方（r=AO、g=Roughness、b=Metallic）に合わせる（`Geometry.hlsl` / `ProcedualTexture.hlsl`）。
 
 ```hlsl
 float4 arm = _ArmMap.Sample(Sampler, input.TexCoord);
 output.Material = float4(arm.r, arm.g * Material.Roughness, arm.b * Material.Metallic, 0.0f);
 ```
 
-Specular と NormalWeight（法線強度として使用中）は書き込みに含めない。見た目が大きく変わるので、段階2と分けて確認する。
+- Specular と NormalWeight（法線強度として使用中）は書き込みに含めない。Material.a は空きのまま。
+- `Common.hlsli` の `Metallic` / `Specular` / `Roughness` / `NormalWeight` に `[Default(0)]` / `[Default(0.5)]` / `[Default(0.5)]` / `[Default(1)]` を付けた。Roughness は当初1にしたが、ハイライトが見えないため0.5に変更した（Unreal Engine の既定値と同じ）。`Material.cpp` の初期値と `ShaderMetadata.cpp` のフォールバックの Roughness も0.5に揃えた。
+- 既定のマテリアルの見え方: 変更前は Roughness=0.01（下限）、Metallic=0、法線マップの強さ0。変更後は Roughness=0.5、Metallic=0、法線マップが効く。ハイライトは変更前より広く柔らかくなる。
+- ユーザー確認（2026-11-04）: 変更後はハイライトが見えない。原因の分析（`Deferred.hlsl`、静的確認）:
+  - Roughness=1 では GGX の分布が平らになり、ピークの d が 1/π 程度になる。F0=0.04 と合わせるとスペキュラは約0.003で、見えないのは式どおり。変更前に見えていたのは Roughness=0.01 で d が非常に大きくなっていたため。
+  - 拡散光のうちIBLが `* 10` されていて、直接光（LightColor=1）の約5倍ある。直接光由来のハイライトが相対的に埋もれる。
+  - スペキュラに `LightColor` と `NoL` が掛かっていない。ライトの色と強さがハイライトに反映されない（式の誤り）。
+  - IBLのスペキュラ（環境の映り込み）はない。Metallic を上げると拡散も消えるので、金属は暗く見える。
+  - 対応案（提案、未実施）: (1) Roughness の既定値を 0.5 にする（Unreal Engine の既定値と同じ。2026-11-09 実施済み）。(2) スペキュラに `LightColor.rgb * NoL` を掛ける。(3) IBLの強さ（`* 10`）とライトの強さの釣り合いを見直す。(4) IBLスペキュラを追加する。(2)〜(4) はライティングの修正なので、G-Bufferの整理とは別の仕様書で扱う。
+- 提案（未実施）: Specular を Material.a に書き、Deferred の誘電体の F0 を `0.08 * Specular` にする（Specular=0.5 で今の 0.04 と同じ）。今は Specular がどこにも効いていない。
 
 ## 公開API・編集項目
 
@@ -159,7 +168,13 @@ Specular と NormalWeight（法線強度として使用中）は書き込みに�
 
 ### 段階3
 
-未実施。
+未実施（ユーザー確認待ち）。確認項目:
+
+- ビルドと起動時のシェーダーコンパイル（Logにエラーがないこと）。
+- 既定のマテリアル（GroundPlane）のInspector初期値が Metallic 0 / Specular 0.5 / Roughness 0.5 / Normal Weight 1 になっていること。
+- 地面のハイライトが、変更前（`374724d`）の鋭い点から、広く柔らかいハイライトに変わり、見えること。
+- Metallic を1、Roughness を0に近づけると金属らしい反射になり、Deferredで値の向きが合っていること（Roughness を上げるとハイライトが広がり、Metallic を上げると環境光の拡散が消える）。
+- 法線マップを割り当てた物体で、凹凸が見えること（NormalWeight=1 になったため）。
 
 ## 未決定事項
 

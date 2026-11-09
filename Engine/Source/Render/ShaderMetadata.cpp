@@ -150,7 +150,7 @@ namespace EngineCore::Render {
                 {"EmissionColor", "float4", 16, 16, Vector4(0,0,0,1)},
                 {"Metallic", "float", 32, 4, Vector4(0,0,0,0)},
                 {"Specular", "float", 36, 4, Vector4(0.5f,0,0,0)},
-                {"Roughness", "float", 40, 4, Vector4(1,0,0,0)},
+                {"Roughness", "float", 40, 4, Vector4(0.5f,0,0,0)},
                 {"NormalWeight", "float", 44, 4, Vector4(1,0,0,0)}
             };
             metadata.totalSize = 48; // 3 * 16 bytes
@@ -206,7 +206,7 @@ namespace EngineCore::Render {
                 {"EmissionColor", "float4", 16, 16, Vector4(0,0,0,1)},
                 {"Metallic", "float", 32, 4, Vector4(0,0,0,0)},
                 {"Specular", "float", 36, 4, Vector4(0.5f,0,0,0)},
-                {"Roughness", "float", 40, 4, Vector4(1,0,0,0)},
+                {"Roughness", "float", 40, 4, Vector4(0.5f,0,0,0)},
                 {"NormalWeight", "float", 44, 4, Vector4(1,0,0,0)}
             };
             metadata.totalSize = 48;
