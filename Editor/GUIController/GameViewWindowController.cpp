@@ -2,7 +2,6 @@
 #include "Render/RenderManager.h"
 #include "ThirdParty/ImGui/Code/imgui.h"
 #include "Engine/Source/Input/Input.h"
-#include "Engine/Source/Script/ScriptSystem.h"
 
 using namespace GUIController::Window;
 
@@ -11,18 +10,6 @@ void GameViewWindowController::Draw() {
 	// EditorApp::Draw が毎フレーム先に false にしておくので、このウィンドウが閉じていれば渡らない
 	if (ImGui::IsWindowFocused()) {
 		EngineCore::Input::SetEnabled(true);
-	}
-
-	// スクリプト実行の ON / OFF（仕様書「スクリプト機能」#1）。OFF の間は Lua の Start / Update を呼ばない
-	// 本当の Play / Stop（止めたらシーンを元に戻す）はシーン機能で作る。それまでは ON の間の変更は戻らない
-	// ImGui は日本語のフォントを読み込んでいないので、表示は英語にする
-	if (auto* scripts = EngineCore::Script::ScriptSystem::GetInstance()) {
-		bool running = scripts->IsRunning();
-		if (ImGui::Checkbox("Run Scripts", &running)) {
-			scripts->SetRunning(running);
-		}
-		ImGui::SameLine();
-		ImGui::TextDisabled(running ? "(changes made while running are NOT reverted)" : "(scripts are stopped)");
 	}
 
 	auto renderManager = EngineCore::Render::RenderManager::GetInstance();
