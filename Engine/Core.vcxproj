@@ -70,6 +70,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Source\Component\Polygon\MeshField.cpp" />
     <ClCompile Include="Source\Component\Camera\Camera.cpp" />
     <ClCompile Include="Source\Component\PostProcessComponent.cpp" />
     <ClCompile Include="Source\Component\Component.cpp" />
@@ -104,6 +105,7 @@
     <ClCompile Include="Source\Asset\MeshAsset.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Source\Component\Polygon\MeshField.h" />
     <ClInclude Include="Source\Component\Camera\Camera.h" />
     <ClInclude Include="Source\Component\PostProcessComponent.h" />
     <ClInclude Include="Source\Component\Polygon\MeshFilter.h" />

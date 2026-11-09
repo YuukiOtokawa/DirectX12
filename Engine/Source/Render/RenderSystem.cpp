@@ -32,6 +32,7 @@ namespace EngineCore::RenderSystem {
 					if (component) {
 						auto* meshRenderer = dynamic_cast<EngineCore::General::MeshRenderer*>(component.get());
 						if (!meshRenderer) {
+                            deferredOpaqueComponents.push_back(component.get());
 							continue; // Skip non-mesh components
 						}
 
