@@ -11,4 +11,5 @@
   <Project Path="Tools/ShaderCompiler/ShaderCompiler.vcxproj" Id="ac1a163a-821a-47a5-8528-13421d2bd0fa" />
   <Project Path="ThirdParty/ImGui/ImGui.vcxproj" Id="76200ea9-6f73-49d3-9d5d-9ae9fcd35388" />
   <Project Path="ThirdParty/yaml-cpp/yaml-cpp.vcxproj" Id="1160a550-1277-485a-9893-ebecae3ca89a" />
+  <Project Path="ThirdParty/lua/Lua.vcxproj" Id="ec9aafe5-90b8-4d86-9ce6-b6999cebf619" />
 </Solution>
