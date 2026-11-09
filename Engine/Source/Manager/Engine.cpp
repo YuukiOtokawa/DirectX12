@@ -8,6 +8,8 @@
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "Engine/Source/Component/PostProcessComponent.h"
 #include "Engine/Source/Utility/WorldInitializer.h"
+#include "Engine/Source/Utility/FrameTime.h"
+#include "Engine/Source/Input/Input.h"
 
 namespace EngineCore {
 
@@ -19,6 +21,7 @@ namespace EngineCore {
 
 	void Engine::Initialize(HWND hWnd, ResourcePath::Layout layout) {
 		ResourcePath::SetLayout(layout);
+		Input::Initialize(hWnd);
 		m_RenderManager = std::make_unique<Render::RenderManager>(hWnd);
 	}
 
@@ -34,6 +37,10 @@ namespace EngineCore {
 	}
 
 	void Engine::Update() {
+		// このフレームの経過時間と入力を、オブジェクトの Update より先に確定する
+		Time::Tick();
+		Input::Update();
+
 		// 前フレームのGUIで要求された削除を、コマンド記録前に処理する
 		m_ObjectManager->FlushRemovedObjects();
 
