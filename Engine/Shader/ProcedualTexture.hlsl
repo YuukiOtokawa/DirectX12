@@ -74,10 +74,10 @@ PS_OUTPUT_GEOMETRY pix(PS_INPUT input)
     output.Color     = output.Color * Material.BaseColor;
     output.Normal    = EncodeNormalOct(worldN); // 正規化したワールド法線を八面体エンコード
 
-    // G-Bufferにマテリアル属性を書き込む（Deferredの読み方 r=AO, g=Roughness, b=Metallic に合わせる）
-    // ARMマップ未割当時は白(1,1,1)のダミーなので、パラメータの値がそのまま入る
+    // G-Bufferにマテリアル属性を書き込む（Deferredの読み方 r=AO, g=Roughness, b=Metallic, a=Specular に合わせる）
+    // ARMマップ未割当時は白(1,1,1)のダミーなので、パラメータの値がそのまま入る。Specular にはARMを掛けない
     float4 arm = _ArmMap.Sample(Sampler, input.TexCoord);
-    output.Material = float4(arm.r, arm.g * Material.Roughness, arm.b * Material.Metallic, 0.0f);
+    output.Material = float4(arm.r, arm.g * Material.Roughness, arm.b * Material.Metallic, Material.Specular);
     output.Emission = Material.EmissionColor;
 
     return output;

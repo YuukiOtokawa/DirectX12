@@ -76,7 +76,7 @@ struct PS_OUTPUT_GEOMETRY
 {
     float4 Color : SV_TARGET0;    // R8G8B8A8_UNORM  rgb: ベースカラー（0..1に丸められる）
     float2 Normal : SV_TARGET1;   // R16G16_SNORM    EncodeNormalOct() した正規化ワールド法線
-    float4 Material : SV_TARGET2; // R8G8B8A8_UNORM  r: AO, g: Roughness, b: Metallic
+    float4 Material : SV_TARGET2; // R8G8B8A8_UNORM  r: AO, g: Roughness, b: Metallic, a: Specular（誘電体のF0 = 0.08 * Specular）
     float4 Emission : SV_TARGET3; // R11G11B10_FLOAT rgb: HDRの発光（aと負の値は保存されない）
     // ワールド座標は書かない。Deferredで深度バッファ(TextureDepth)から復元する
 };

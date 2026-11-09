@@ -1,5 +1,31 @@
 #include "Common.hlsli"
 
+// IBL（環境光）の強さ。直接光との釣り合いを見て調整する
+static const float IBL_INTENSITY = 1.0f;
+
+// 方向ベクトル（単位ベクトル）-> 正距円筒の環境マップのUV
+// （SampleLevelでミップを明示するので、u=0/1 の継ぎ目で微分が飛んでも問題ない）
+float2 EquirectUV(float3 dir)
+{
+    float2 uv;
+    uv.x = -atan2(dir.x, dir.z) / (PI * 2.0f);
+    uv.y = acos(clamp(dir.y, -1.0f, 1.0f)) / PI;
+    return uv;
+}
+
+// 環境光スペキュラのBRDFの積分の近似（LUT不要）。
+// Karis, "Physically Based Shading on Mobile" (2014)。Unreal Engine の EnvBRDFApprox と同じ式
+float3 EnvBRDFApprox(float3 F0, float roughness, float NoV)
+{
+    const float4 c0 = float4(-1.0f, -0.0275f, -0.572f, 0.022f);
+    const float4 c1 = float4(1.0f, 0.0425f, 1.04f, -0.04f);
+    float4 r = roughness * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28f * NoV)) * r.x + r.y;
+    float2 AB = float2(-1.04f, 1.04f) * a004 + r.zw;
+    // F0がほぼ0（Specular=0）のときは、かすめ角の反射も消す
+    return F0 * AB.x + saturate(50.0f * F0.g) * AB.y;
+}
+
 PS_INPUT vtx(VS_INPUT input)
 {
     PS_INPUT output;
@@ -54,9 +80,14 @@ PS_OUTPUT pix(PS_INPUT input)
     float NoL = saturate(dot(norm, lightDirection));
     float VoH = saturate(dot(eye, halfv));
 
-    float ambientocclusion = matParams.r; // r: Ambient Occlusion
+    float ambientocclusion = matParams.r;      // r: Ambient Occlusion（間接光=IBLだけに掛ける）
     float roughness = max(0.01f, matParams.g); // g: Roughness
     float metallic = matParams.b;              // b: Metallic
+    float specularParam = matParams.a;         // a: Specular（誘電体のF0 = 0.08 * Specular。既定値0.5で0.04）
+
+    // 金属は拡散を持たず、ベースカラーが反射率(F0)になる
+    float3 diffuseColor = baseColor.rgb * (1.0f - metallic);
+    float3 F0 = lerp((0.08f * specularParam).xxx, baseColor.rgb, metallic);
 
     // Shadow mapping (CSM): 内側（高解像度）のカスケードから順に試し、範囲内の最初のものを使う
     float shadowFactor = 1.0f;
@@ -101,22 +132,9 @@ PS_OUTPUT pix(PS_INPUT input)
         }
     }
 
-    float3 diffuse = 0.0f;
-    {
-        // 直接光のみ影で遮る（IBLは環境光なのでそのまま）
-        float4 light = LightColor * saturate(dot(lightDirection, norm)) * shadowFactor;
-
-        //IBL（正規化した法線で引く。以前は正規化前の法線で acos(normal.y) を計算しており、拡大した物体でNaNになっていた）
-        float2 iblTexcoord;
-        iblTexcoord.x = -atan2(norm.x, norm.z) / (PI * 2);
-        iblTexcoord.y = acos(norm.y) / PI;
-        light += TextureEnviroment.SampleLevel(Sampler, iblTexcoord, 9) * (1 - metallic) * 10;
-
-        diffuse = light * baseColor.xyz / PI;
-    }
-
-    float3 specular = 0.0f;
-    { // cook-torrance microfacet model
+    // 直接光（Directional 1灯）。直接光だけ影で遮る
+    float3 direct = 0.0f;
+    { // cook-torrance microfacet model（D=GGX, G=Schlick-GGX, F=Schlick）
         float a = roughness * roughness;
         float a2 = a * a;
         float d = (NoH * NoH) * (a2 - 1.0f) + 1.0f;
@@ -128,16 +146,39 @@ PS_OUTPUT pix(PS_INPUT input)
         float g1L = NoL / (NoL * (1.0f - k) + k);
         g = g1V * g1L;
 
-        float3 F0 = lerp(0.04f, baseColor.xyz, metallic);
         float3 F;
         float power = (-5.55473f * VoH - 6.98316f) * VoH;
         F = F0 + (1.0f - F0) * pow(2.0f, power);
-        
-        specular = F * g * d / (4.0f * NoV * NoL + 0.001f);
+
+        float3 specular = F * (g * d) / (4.0f * NoV * NoL + 0.001f);
+        float3 diffuse = diffuseColor / PI; // Lambert。(1 - F) は掛けない（Unreal Engine と同じ簡略化）
+
+        // * PI はライト強度の単位の選択: 強さ1の白いライトが正面から当たった白い面の拡散を1にする
+        direct = (diffuse + specular) * LightColor.rgb * NoL * PI * shadowFactor;
     }
-    
-    // スペキュラも直接光由来なので影で遮る。emissionは自己発光なので影の影響を受けない
-    output.Color.xyz = diffuse + specular * shadowFactor + emission.xyz;
+
+    // IBL（環境光）。影は掛けず、AOだけ掛ける。環境マップは正距円筒（ミップはボックスフィルタ）
+    float3 ambient = 0.0f;
+    {
+        // 拡散: 4x2 のミップ（9）を放射照度の近似として使う。
+        // 一様な環境の放射輝度Lに対して Lambert の拡散は albedo * L（/PI と半球の積分PIが打ち消す）
+        float3 irradiance = TextureEnviroment.SampleLevel(Sampler, EquirectUV(norm), 9).rgb;
+        float3 iblDiffuse = diffuseColor * irradiance;
+
+        // スペキュラ: 反射方向で引き、粗いほど小さい（ぼけた）ミップを使う。
+        // 本来はGGXで事前フィルタした環境マップとBRDFのLUTを使う（split sum）が、ミップと解析近似で代用する
+        uint envWidth, envHeight, envMipCount;
+        TextureEnviroment.GetDimensions(0, envWidth, envHeight, envMipCount);
+        float3 reflection = reflect(-eye, norm);
+        float mip = roughness * (envMipCount - 1);
+        float3 prefiltered = TextureEnviroment.SampleLevel(Sampler, EquirectUV(reflection), mip).rgb;
+        float3 iblSpecular = prefiltered * EnvBRDFApprox(F0, roughness, NoV);
+
+        ambient = (iblDiffuse + iblSpecular) * ambientocclusion * IBL_INTENSITY;
+    }
+
+    // emissionは自己発光なので影の影響を受けない
+    output.Color.xyz = direct + ambient + emission.xyz;
     output.Color.a = 1.0f;
 
     return output;
