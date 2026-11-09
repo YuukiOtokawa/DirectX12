@@ -31,9 +31,12 @@ EngineCore::General::Component* EngineCore::General::GameObject::AddComponent(st
 	if (!component) {
 		return nullptr;
 	}
+	Component* raw = component.get();
 	component->SetOwner(this);
 	m_Components.push_back(std::move(component));
-	return m_Components.back().get();
+	// OnAttach の中でさらに AddComponent されると配列が伸びるので、先に取ったポインタを使う
+	raw->OnAttach();
+	return raw;
 }
 
 void EngineCore::General::GameObject::SetName(const std::string& name) {

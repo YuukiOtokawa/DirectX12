@@ -52,6 +52,11 @@ private: \
 		}
 		bool IsStarted() const { return m_IsStarted; }
 
+		// GameObject::AddComponent が、owner を設定して配列に入れた直後に呼ぶ（Lua の Awake 用）
+		virtual void OnAttach() {}
+		// GameObject が破棄される直前（ObjectManager::RemoveObject）に呼ぶ。この時点ではまだ GameObject は有効（Lua の OnDestroy 用）
+		virtual void OnBeforeDestroy() {}
+
 		virtual void Draw() {}
 		virtual DrawOrder GetDrawOrder() const { return DrawOrder::Default; }
 

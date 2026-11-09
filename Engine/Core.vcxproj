@@ -88,6 +88,9 @@
     <ClCompile Include="Source\Utility\FrameTime.cpp" />
     <ClCompile Include="Source\Input\Input.cpp" />
     <ClCompile Include="Source\Script\ScriptSystem.cpp" />
+    <ClCompile Include="Source\Script\ScriptBindings.cpp" />
+    <ClCompile Include="Source\Script\ScriptComponent.cpp" />
+    <ClCompile Include="Source\Script\ScriptPrelude.cpp" />
     <ClCompile Include="Source\Utility\DDSTextureLoader12.cpp" />
     <ClCompile Include="Source\Manager\Engine.cpp" />
     <ClCompile Include="Source\GameObject\GameObject.cpp" />
@@ -154,6 +157,9 @@
     <ClInclude Include="Source\Input\Input.h" />
     <ClInclude Include="Source\Script\ScriptSystem.h" />
     <ClInclude Include="Source\Script\LuaInclude.h" />
+    <ClInclude Include="Source\Script\ScriptBindings.h" />
+    <ClInclude Include="Source\Script\ScriptComponent.h" />
+    <ClInclude Include="Source\Script\ScriptPrelude.h" />
     <ClInclude Include="Source\Utility\BinaryStream.h" />
     <ClInclude Include="Source\Asset\MeshAsset.h" />
   </ItemGroup>

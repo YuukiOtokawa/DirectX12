@@ -29,6 +29,10 @@ namespace EngineCore::Manager {
 			m_Creators[name] = creator;
 		}
 
+		bool IsRegistered(const std::string& name) const {
+			return m_Creators.find(name) != m_Creators.end();
+		}
+
 		std::unique_ptr<Component> CreateComponent(const std::string& name);
 
 		std::vector<std::string> GetRegisteredComponentNames() const;

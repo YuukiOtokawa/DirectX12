@@ -1,17 +1,28 @@
-// sol2 は <Windows.h>（Log.h が include する）より先に include する（LuaInclude.h の説明）
+// sol2 は <Windows.h>（Log.h などが include する）より先に include する（LuaInclude.h の説明）
 #include "Engine/Source/Script/LuaInclude.h"
+#include "Engine/Source/Script/ScriptBindings.h"
 
 #include "ScriptSystem.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <memory>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "Engine/Source/Script/ScriptComponent.h"
+#include "Engine/Source/Script/ScriptPrelude.h"
+#include "Engine/Source/Manager/ComponentFactory.h"
+#include "Engine/Source/Manager/ObjectManager.h"
+#include "Engine/Source/GameObject/GameObject.h"
 #include "Engine/Source/Utility/Log.h"
 #include "Engine/Source/Utility/ResourcePath.h"
 
@@ -24,6 +35,8 @@ namespace EngineCore::Script {
 	namespace {
 		namespace fs = std::filesystem;
 		using Clock = std::chrono::steady_clock;
+
+		ScriptSystem* s_Instance = nullptr;
 
 		// 見張りのフックを呼ぶ間隔（Lua の命令数）。小さいほど早く止まるが遅くなる
 		constexpr int WatchdogHookInstructionCount = 10000;
@@ -135,37 +148,174 @@ namespace EngineCore::Script {
 			}
 			return true;
 		}
+
+		void LogError(const std::string& message) {
+			EngineCore::Log::Write(EngineCore::Log::Level::Error, "[Lua] " + message);
+		}
+
+		std::string ObjectName(std::uint64_t id) {
+			General::GameObject* object = Manager::ObjectManager::GetInstance()->FindObject(id);
+			return object ? object->GetName() : std::string("(destroyed)");
+		}
 	}
 
 	struct ScriptSystem::Impl {
+		struct InstanceInfo {
+			std::string className;
+			std::uint64_t ownerId = 0;
+			bool faulted = false;
+			std::string fault;
+		};
+
 		sol::state lua;
 		bool watchdogEnabled = false;
+		bool running = false;
 
-		// 1つのチャンク（ファイルの中身）を読み込んで実行する。エラーならログに出して false
+		// prelude の Asteroid 表の関数（レジストリの参照）
+		int refCall = LUA_NOREF;
+		int refCreateInstance = LUA_NOREF;
+		int refDestroyInstance = LUA_NOREF;
+		int refRegisterClass = LUA_NOREF;
+		int refSetLoading = LUA_NOREF;
+
+		std::set<std::string> classNames;
+		// 呼び出しの途中で要素が増減しても他の要素が動かないよう、std::map にする
+		std::map<InstanceHandle, InstanceInfo> instances;
+		InstanceHandle nextHandle = 1;
+
+		lua_State* State() { return lua.lua_state(); }
+
+		// レジストリの関数 functionRef を、pushArgs が積んだ引数で保護呼び出しする（戻り値は捨てる）
+		// pushArgs は引数を積んで、その数を返す。失敗したら error にスタックトレース付きのエラー文を入れて false
+		template <typename PushArgs>
+		bool Invoke(int functionRef, PushArgs&& pushArgs, std::string* error) {
+			lua_State* L = State();
+			const int base = lua_gettop(L);
+			lua_pushcfunction(L, MessageHandler);
+			lua_rawgeti(L, LUA_REGISTRYINDEX, functionRef);
+			const int argumentCount = pushArgs(L);
+			int status;
+			{
+				CallScope scope;
+				status = lua_pcall(L, argumentCount, 0, base + 1);
+			}
+			if (status != LUA_OK && error) {
+				const char* message = lua_tostring(L, -1);
+				*error = message ? message : "(unknown error)";
+			}
+			lua_settop(L, base);
+			return status == LUA_OK;
+		}
+
+		void SetLoading(bool loading) {
+			Invoke(refSetLoading, [loading](lua_State* L) { lua_pushboolean(L, loading ? 1 : 0); return 1; }, nullptr);
+		}
+
+		// Asteroid.call(handle, method[, deltaTime])。失敗したらインスタンスを停止してログに出す
+		void CallMethod(InstanceHandle handle, const char* method, const float* deltaTime) {
+			const auto it = instances.find(handle);
+			if (it == instances.end() || it->second.faulted) {
+				return;
+			}
+			const std::string className = it->second.className;
+			const std::uint64_t ownerId = it->second.ownerId;
+
+			std::string error;
+			const bool succeeded = Invoke(refCall, [&](lua_State* L) {
+				lua_pushinteger(L, static_cast<lua_Integer>(handle));
+				lua_pushstring(L, method);
+				if (deltaTime) {
+					lua_pushnumber(L, *deltaTime);
+					return 3;
+				}
+				return 2;
+			}, &error);
+			if (succeeded) {
+				return;
+			}
+
+			// 呼び出しの中でインスタンスが消えていることもあるので、引き直す
+			const auto again = instances.find(handle);
+			if (again != instances.end()) {
+				again->second.faulted = true;
+				again->second.fault = error;
+			}
+			LogError(className + " on '" + ObjectName(ownerId) + "' stopped in " + method + ": " + error);
+		}
+
+		// prelude を実行し、Asteroid 表の関数をレジストリに取っておく。prelude はエンジンのコードなので、失敗したら例外にする
+		void RunPrelude(sol::table native) {
+			lua_State* L = State();
+			const int base = lua_gettop(L);
+			lua_pushcfunction(L, MessageHandler);
+			if (luaL_loadbufferx(L, ScriptPrelude, std::strlen(ScriptPrelude), "=[AsteroidPrelude]", "t") != LUA_OK) {
+				const std::string message = lua_tostring(L, -1);
+				lua_settop(L, base);
+				throw std::runtime_error("Failed to load the script prelude: " + message);
+			}
+			sol::stack::push(L, native);
+			if (lua_pcall(L, 1, 1, base + 1) != LUA_OK) {
+				const std::string message = lua_tostring(L, -1);
+				lua_settop(L, base);
+				throw std::runtime_error("Failed to run the script prelude: " + message);
+			}
+
+			// スタック: [handler] [Asteroid]
+			auto takeFunction = [L](const char* name) {
+				lua_getfield(L, -1, name);
+				return luaL_ref(L, LUA_REGISTRYINDEX);
+			};
+			refCall = takeFunction("call");
+			refCreateInstance = takeFunction("createInstance");
+			refDestroyInstance = takeFunction("destroyInstance");
+			refRegisterClass = takeFunction("registerClass");
+			refSetLoading = takeFunction("setLoading");
+
+			// バインディング（GameObject:GetComponent）がインスタンスを引けるよう、インスタンス表をレジストリに置く
+			lua_getfield(L, -1, "instances");
+			lua_setfield(L, LUA_REGISTRYINDEX, InstanceTableRegistryKey);
+
+			lua_settop(L, base);
+		}
+
+		// 1つのファイルを実行し、戻り値をクラス className として登録する。エラーならログに出して false
 		// chunkName はエラー文に出る名前（"Rotator.lua:12: ..." の "Rotator.lua"）
-		bool RunChunk(const std::string& chunkName, const std::string& source) {
-			lua_State* L = lua.lua_state();
+		bool LoadClass(const std::string& chunkName, const std::string& className, const std::string& source) {
+			lua_State* L = State();
 			const int base = lua_gettop(L);
 
+			SetLoading(true);
 			lua_pushcfunction(L, MessageHandler);
 			const std::string name = "@" + chunkName;
 			// "t": テキストだけを受け付ける（バイトコードは壊れた内容で VM を落とせるため）
 			int status = luaL_loadbufferx(L, source.data(), source.size(), name.c_str(), "t");
 			if (status == LUA_OK) {
 				CallScope scope;
-				status = lua_pcall(L, 0, 0, base + 1);
+				status = lua_pcall(L, 0, 1, base + 1);
+			}
+			SetLoading(false);
+
+			if (status == LUA_OK) {
+				// スタック: [handler] [ファイルの戻り値]
+				lua_rawgeti(L, LUA_REGISTRYINDEX, refRegisterClass);
+				lua_pushlstring(L, className.data(), className.size());
+				lua_pushvalue(L, base + 2);
+				status = lua_pcall(L, 2, 0, base + 1);
 			}
 
-			bool succeeded = status == LUA_OK;
+			const bool succeeded = status == LUA_OK;
 			if (!succeeded) {
 				const char* message = lua_tostring(L, -1);
-				EngineCore::Log::Write(EngineCore::Log::Level::Error,
-					std::string("[Lua] ") + (message ? message : "(unknown error)"));
+				LogError(message ? message : "(unknown error)");
 			}
 			lua_settop(L, base);
 			return succeeded;
 		}
 	};
+
+	ScriptSystem* ScriptSystem::GetInstance() {
+		return s_Instance;
+	}
 
 	ScriptSystem::ScriptSystem() : m_Impl(std::make_unique<Impl>()) {
 		sol::state& lua = m_Impl->lua;
@@ -191,13 +341,23 @@ namespace EngineCore::Script {
 		RegisterLogFunction(L, "Warning", EngineCore::Log::Level::Warning);
 		RegisterLogFunction(L, "Error", EngineCore::Log::Level::Error);
 		lua_setglobal(L, "Log");
+
+		// GameObject / Transform / Vector3 と、クラスの仕組み（Script / Type / Time / Input）
+		m_Impl->RunPrelude(RegisterBindings(lua));
+
+		s_Instance = this;
 	}
 
-	ScriptSystem::~ScriptSystem() = default;
+	ScriptSystem::~ScriptSystem() {
+		// 以後、残っている ScriptComponent のデストラクタは何もしない（Lua VM はこの後 Impl と一緒に閉じる）
+		if (s_Instance == this) {
+			s_Instance = nullptr;
+		}
+	}
 
 	void ScriptSystem::SetWatchdogEnabled(bool enabled) {
 		m_Impl->watchdogEnabled = enabled;
-		lua_State* L = m_Impl->lua.lua_state();
+		lua_State* L = m_Impl->State();
 		if (enabled) {
 			lua_sethook(L, WatchdogHook, LUA_MASKCOUNT, WatchdogHookInstructionCount);
 		}
@@ -208,6 +368,14 @@ namespace EngineCore::Script {
 
 	bool ScriptSystem::IsWatchdogEnabled() const {
 		return m_Impl->watchdogEnabled;
+	}
+
+	void ScriptSystem::SetRunning(bool running) {
+		m_Impl->running = running;
+	}
+
+	bool ScriptSystem::IsRunning() const {
+		return m_Impl->running;
 	}
 
 	void ScriptSystem::LoadScripts() {
@@ -227,28 +395,122 @@ namespace EngineCore::Script {
 			}
 		}
 		if (ec) {
-			EngineCore::Log::Write(EngineCore::Log::Level::Error, "[Lua] Failed to list scripts in " + ToUtf8(root) + ": " + ec.message());
+			LogError("Failed to list scripts in " + ToUtf8(root) + ": " + ec.message());
 		}
-		// 実行順をファイル名順に固定する
+		// 読む順をパス順に固定する（クラス名が重複したときに、どちらが残るかを決めるため）
 		std::sort(files.begin(), files.end());
 
+		auto* factory = Manager::ComponentFactory::GetInstance();
 		for (const auto& file : files) {
 			std::error_code relativeError;
-			fs::path relative = fs::relative(file, root, relativeError);
+			const fs::path relative = fs::relative(file, root, relativeError);
 			const std::string chunkName = ToUtf8(relativeError ? file : relative);
+			// クラス名はファイル名（拡張子なし）
+			const std::string className = ToUtf8(file.stem());
+
+			if (m_Impl->classNames.count(className) != 0) {
+				LogError(chunkName + ": class '" + className + "' is already defined by another file (skipped)");
+				continue;
+			}
+			if (factory->IsRegistered(className)) {
+				LogError(chunkName + ": '" + className + "' is the name of a C++ component (skipped; rename the file)");
+				continue;
+			}
 
 			std::string source;
 			if (!ReadFile(file, source)) {
-				EngineCore::Log::Write(EngineCore::Log::Level::Error, "[Lua] Failed to read " + chunkName);
+				LogError("Failed to read " + chunkName);
 				continue;
 			}
 
 			const auto start = Clock::now();
-			if (m_Impl->RunChunk(chunkName, source)) {
-				const double milliseconds = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-				EngineCore::Log::Write(EngineCore::Log::Level::Info,
-					"[Lua] Loaded " + chunkName + " (" + std::to_string(milliseconds) + " ms)");
+			if (!m_Impl->LoadClass(chunkName, className, source)) {
+				continue;
 			}
+			m_Impl->classNames.insert(className);
+			factory->RegisterComponent(className, [className]() -> std::unique_ptr<General::Component> {
+				return std::make_unique<ScriptComponent>(className);
+			});
+
+			const double milliseconds = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+			EngineCore::Log::Write(EngineCore::Log::Level::Info,
+				"[Lua] Loaded class " + className + " from " + chunkName + " (" + std::to_string(milliseconds) + " ms)");
+		}
+	}
+
+	bool ScriptSystem::HasClass(const std::string& className) const {
+		return m_Impl->classNames.count(className) != 0;
+	}
+
+	std::vector<std::string> ScriptSystem::GetClassNames() const {
+		return std::vector<std::string>(m_Impl->classNames.begin(), m_Impl->classNames.end());
+	}
+
+	ScriptSystem::InstanceHandle ScriptSystem::CreateInstance(const std::string& className, General::GameObject* owner) {
+		if (!owner) {
+			return 0;
+		}
+		if (!HasClass(className)) {
+			LogError("script class '" + className + "' is not loaded");
+			return 0;
+		}
+
+		const InstanceHandle handle = m_Impl->nextHandle++;
+		const GameObjectRef ownerRef{ owner->GetID() };
+		std::string error;
+		const bool created = m_Impl->Invoke(m_Impl->refCreateInstance, [&](lua_State* L) {
+			lua_pushinteger(L, static_cast<lua_Integer>(handle));
+			lua_pushlstring(L, className.data(), className.size());
+			sol::stack::push(L, ownerRef);
+			return 3;
+		}, &error);
+		if (!created) {
+			LogError("Failed to create " + className + " on '" + owner->GetName() + "': " + error);
+			return 0;
+		}
+
+		m_Impl->instances.emplace(handle, Impl::InstanceInfo{ className, owner->GetID() });
+		m_Impl->CallMethod(handle, "Awake", nullptr);
+		return handle;
+	}
+
+	void ScriptSystem::DestroyInstance(InstanceHandle handle) {
+		if (m_Impl->instances.erase(handle) == 0) {
+			return;
+		}
+		m_Impl->Invoke(m_Impl->refDestroyInstance, [handle](lua_State* L) {
+			lua_pushinteger(L, static_cast<lua_Integer>(handle));
+			return 1;
+		}, nullptr);
+	}
+
+	void ScriptSystem::CallStart(InstanceHandle handle) {
+		m_Impl->CallMethod(handle, "Start", nullptr);
+	}
+
+	void ScriptSystem::CallUpdate(InstanceHandle handle, float deltaTime) {
+		m_Impl->CallMethod(handle, "Update", &deltaTime);
+	}
+
+	void ScriptSystem::CallOnDestroy(InstanceHandle handle) {
+		m_Impl->CallMethod(handle, "OnDestroy", nullptr);
+	}
+
+	bool ScriptSystem::IsFaulted(InstanceHandle handle) const {
+		const auto it = m_Impl->instances.find(handle);
+		return it != m_Impl->instances.end() && it->second.faulted;
+	}
+
+	std::string ScriptSystem::GetFaultMessage(InstanceHandle handle) const {
+		const auto it = m_Impl->instances.find(handle);
+		return it != m_Impl->instances.end() ? it->second.fault : std::string();
+	}
+
+	void ScriptSystem::Resume(InstanceHandle handle) {
+		const auto it = m_Impl->instances.find(handle);
+		if (it != m_Impl->instances.end()) {
+			it->second.faulted = false;
+			it->second.fault.clear();
 		}
 	}
 }

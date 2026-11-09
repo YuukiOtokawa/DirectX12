@@ -64,9 +64,12 @@ namespace EngineCore::General {
 template<typename T>
 inline T* EngineCore::General::GameObject::AddComponent() {
 	std::unique_ptr<T> component = std::make_unique<T>();
+	T* raw = component.get();
 	component->SetOwner(this);
 	m_Components.push_back(std::move(component));
-    return dynamic_cast<T *>(m_Components.back().get());
+	// OnAttach の中でさらに AddComponent されると配列が伸びるので、先に取ったポインタを使う
+	raw->OnAttach();
+    return raw;
 }
 
 template<typename T>
