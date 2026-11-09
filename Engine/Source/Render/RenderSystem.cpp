@@ -23,16 +23,22 @@ namespace EngineCore::RenderSystem {
 		// 1. Gather and sort components into Deferred Opaque and Forward passes
 		std::vector<EngineCore::General::Component*> deferredOpaqueComponents;
 		std::vector<EngineCore::General::Component*> forwardComponents;
+		std::vector<EngineCore::General::Component*> forwardOpaqueComponents;
+		std::vector<EngineCore::General::Component*> forwardTransparentComponents;
 
 		for (const auto& entry : objects) {
 			if (entry.object && entry.object->IsActive()) {
 				for (const auto& component : entry.object->GetComponents()) {
 					if (component) {
 						auto* meshRenderer = dynamic_cast<EngineCore::General::MeshRenderer*>(component.get());
-						if (meshRenderer && 
-							(meshRenderer->GetMaterial().GetRenderPassType() == EngineCore::Render::RenderPassType::ForwardOpaque ||
-							 meshRenderer->GetMaterial().GetRenderPassType() == EngineCore::Render::RenderPassType::ForwardTransparent)) {
-							forwardComponents.push_back(component.get());
+						if (!meshRenderer) {
+							continue; // Skip non-mesh components
+						}
+
+						if (auto mat = meshRenderer->GetMaterial(); mat.GetRenderPassType() == EngineCore::Render::RenderPassType::ForwardOpaque) {
+							forwardOpaqueComponents.push_back(component.get());
+						} else if (mat.GetRenderPassType() == EngineCore::Render::RenderPassType::ForwardTransparent) {
+							forwardTransparentComponents.push_back(component.get());
 						} else {
 							deferredOpaqueComponents.push_back(component.get());
 						}
@@ -46,7 +52,8 @@ namespace EngineCore::RenderSystem {
 			return static_cast<int>(a->GetDrawOrder()) < static_cast<int>(b->GetDrawOrder());
 		};
 		std::sort(deferredOpaqueComponents.begin(), deferredOpaqueComponents.end(), sortByDrawOrder);
-		std::sort(forwardComponents.begin(), forwardComponents.end(), sortByDrawOrder);
+		std::sort(forwardOpaqueComponents.begin(), forwardOpaqueComponents.end(), sortByDrawOrder);
+		std::sort(forwardTransparentComponents.begin(), forwardTransparentComponents.end(), sortByDrawOrder);
 
 		auto* renderManager = EngineCore::Render::RenderManager::GetInstance();
 
@@ -60,17 +67,25 @@ namespace EngineCore::RenderSystem {
 			renderManager->ResolveDeferredLighting();
 
 			// 5. Begin Forward Pass (bind final target RTV and original depth DSV)
-			renderManager->BeginForwardPass();
+			renderManager->BeginForwardOpaquePass();
 		}
 
 		// 6. Draw Forward pass (Unlit, transparents, etc.)
-		for (auto* component : forwardComponents) {
+		for (auto* component : forwardOpaqueComponents) {
+			component->Draw();
+		}
+
+		if (renderManager && !renderManager->IsShadowPass()) {
+			renderManager->BeginForwardTransparentPass();
+		}
+
+		for (auto* component : forwardTransparentComponents) {
 			component->Draw();
 		}
 
 		// 7. Apply Post-Process to the fully composited image (deferred + forward)
-        if (renderManager && !renderManager->IsShadowPass()) {
-		    renderManager->ApplyBloom();
+		if (renderManager && !renderManager->IsShadowPass()) {
+			renderManager->ApplyBloom();
 			renderManager->ApplyPostProcess();
 		}
 	}

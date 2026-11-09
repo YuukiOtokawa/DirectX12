@@ -330,7 +330,9 @@ namespace EngineCore::Render {
 		bool ReloadPipeline(const std::string& shaderFile, RenderPassType passType);
 		ComPtr<ID3D12PipelineState> CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType = RenderPassType::DeferredOpaque, const char* vsEntry = "vtx", const char* psEntry = "pix");
 		void ResolveDeferredLighting();
-		void BeginForwardPass();
+		[[deprecated("Use BeginForwardOpaquePass or BeginForwardTransparentPass instead")]]void BeginForwardPass(); // TODO : Delete
+        void BeginForwardOpaquePass();
+        void BeginForwardTransparentPass();
 		void ApplyPostProcess();
 		void ApplyBloom();
 

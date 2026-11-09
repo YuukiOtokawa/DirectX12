@@ -1141,6 +1141,97 @@ void RenderManager::BeginForwardPass()
 	m_GraphicsCommandList->RSSetScissorRects(1, &gbufferScissor);
 }
 
+void EngineCore::Render::RenderManager::BeginForwardOpaquePass() {
+    if (m_RenderTargetManager.GetCurrentTarget() ==
+        RENDER_TARGET_TYPE::BACK_BUFFER) {
+        return;
+    }
+
+    RENDER_TARGET *lightedColorBuffer =
+        m_RenderTargetManager.GetLightedColorBuffer();
+    D3D12_CPU_DESCRIPTOR_HANDLE depthBufferHandle =
+        m_RenderTargetManager.GetDepthBufferHandle();
+
+    // Set m_LightedColorBuffer RTV and preserve existing 1920x1080 depth buffer
+    // (DSV)
+    m_GraphicsCommandList->OMSetRenderTargets(1, &lightedColorBuffer->RTVHandle,
+                                              TRUE, &depthBufferHandle);
+
+    // Set G-Buffer pass viewports and scissors to fixed 1920x1080 size
+    D3D12_VIEWPORT gbufferViewport{};
+    gbufferViewport.TopLeftX = 0.0f;
+    gbufferViewport.TopLeftY = 0.0f;
+    gbufferViewport.Width = 1920.0f;
+    gbufferViewport.Height = 1080.0f;
+    gbufferViewport.MinDepth = 0.0f;
+    gbufferViewport.MaxDepth = 1.0f;
+
+    D3D12_RECT gbufferScissor{};
+    gbufferScissor.left = 0;
+    gbufferScissor.top = 0;
+    gbufferScissor.right = 1920;
+    gbufferScissor.bottom = 1080;
+
+    m_GraphicsCommandList->RSSetViewports(1, &gbufferViewport);
+    m_GraphicsCommandList->RSSetScissorRects(1, &gbufferScissor);
+}
+
+void EngineCore::Render::RenderManager::BeginForwardTransparentPass() {
+    RENDER_TARGET* lightedColorBuffer = m_RenderTargetManager.GetLightedColorBuffer();
+
+	{
+        D3D12_RESOURCE_BARRIER barriers[2];
+        barriers[0] = CD3DX12_RESOURCE_BARRIER::Transition(
+            lightedColorBuffer->Resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        m_GraphicsCommandList->ResourceBarrier(1, barriers);
+    }
+
+
+    if (m_RenderTargetManager.GetCurrentTarget() ==
+        RENDER_TARGET_TYPE::BACK_BUFFER) {
+        return;
+    }
+
+    RENDER_TARGET *lightedColorBuffer =
+        m_RenderTargetManager.GetLightedColorBuffer();
+    D3D12_CPU_DESCRIPTOR_HANDLE depthBufferHandle =
+        m_RenderTargetManager.GetDepthBufferHandle();
+
+    // Set m_LightedColorBuffer RTV and preserve existing 1920x1080 depth buffer
+    // (DSV)
+    m_GraphicsCommandList->OMSetRenderTargets(1, &lightedColorBuffer->RTVHandle,
+                                              TRUE, &depthBufferHandle);
+
+    // Set G-Buffer pass viewports and scissors to fixed 1920x1080 size
+    D3D12_VIEWPORT gbufferViewport{};
+    gbufferViewport.TopLeftX = 0.0f;
+    gbufferViewport.TopLeftY = 0.0f;
+    gbufferViewport.Width = 1920.0f;
+    gbufferViewport.Height = 1080.0f;
+    gbufferViewport.MinDepth = 0.0f;
+    gbufferViewport.MaxDepth = 1.0f;
+
+    D3D12_RECT gbufferScissor{};
+    gbufferScissor.left = 0;
+    gbufferScissor.top = 0;
+    gbufferScissor.right = 1920;
+    gbufferScissor.bottom = 1080;
+
+    m_GraphicsCommandList->RSSetViewports(1, &gbufferViewport);
+    m_GraphicsCommandList->RSSetScissorRects(1, &gbufferScissor);
+
+	// 出口契約: LightedColor は RENDER_TARGET、PostProcessBuffer1 は
+    // PSR（待機状態）
+    {
+        D3D12_RESOURCE_BARRIER barriers[2];
+        barriers[0] = CD3DX12_RESOURCE_BARRIER::Transition(
+            lightedColorBuffer->Resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_RENDER_TARGET);
+        m_GraphicsCommandList->ResourceBarrier(1, barriers);
+    }
+}
+
 void RenderManager::FrameEnd() {
 	// Transition back buffer: RENDER_TARGET -> PRESENT
 	{
