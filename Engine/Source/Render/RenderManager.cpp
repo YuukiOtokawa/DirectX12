@@ -1193,8 +1193,6 @@ void EngineCore::Render::RenderManager::BeginForwardTransparentPass() {
         return;
     }
 
-    RENDER_TARGET *lightedColorBuffer =
-        m_RenderTargetManager.GetLightedColorBuffer();
     D3D12_CPU_DESCRIPTOR_HANDLE depthBufferHandle =
         m_RenderTargetManager.GetDepthBufferHandle();
 
