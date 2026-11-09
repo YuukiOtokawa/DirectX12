@@ -10,11 +10,14 @@
 #include "Engine/Source/Utility/WorldInitializer.h"
 #include "Engine/Source/Utility/FrameTime.h"
 #include "Engine/Source/Input/Input.h"
+#include "Engine/Source/Script/ScriptSystem.h"
 
 namespace EngineCore {
 
 	Engine::Engine() {
 		m_ObjectManager = Manager::ObjectManager::GetInstance();
+		// Lua VM は描画デバイスに依存しないので、最初に作っておく（exe が Initialize の前に設定できるように）
+		m_ScriptSystem = std::make_unique<Script::ScriptSystem>();
 	}
 
 	Engine::~Engine() = default;
@@ -23,6 +26,10 @@ namespace EngineCore {
 		ResourcePath::SetLayout(layout);
 		Input::Initialize(hWnd);
 		m_RenderManager = std::make_unique<Render::RenderManager>(hWnd);
+	}
+
+	void Engine::LoadScripts() {
+		m_ScriptSystem->LoadScripts();
 	}
 
 	void Engine::CreateDefaultScene() {

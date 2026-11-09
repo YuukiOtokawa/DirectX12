@@ -10,6 +10,8 @@ namespace Player {
 	}
 
 	void GameApp::Initialize() {
+		// 製品では無限ループの見張りをしない（仕様書「スクリプト機能」#4）
+		m_Engine.LoadScripts();
 		m_Engine.CreateDefaultScene();
 	}
 
