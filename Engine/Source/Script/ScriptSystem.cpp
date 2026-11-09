@@ -157,6 +157,124 @@ namespace EngineCore::Script {
 			General::GameObject* object = Manager::ObjectManager::GetInstance()->FindObject(id);
 			return object ? object->GetName() : std::string("(destroyed)");
 		}
+
+		// --- プロパティの読み書き（Inspector 用） ---
+		// どれも rawget / rawset だけを使い、Lua のコードを実行しない（メタメソッドを呼ばないので Lua のエラーは起きない）
+
+		// t[key] を積む（メタメソッドを使わない）
+		void RawGetField(lua_State* L, int tableIndex, const char* key) {
+			tableIndex = lua_absindex(L, tableIndex);
+			lua_pushstring(L, key);
+			lua_rawget(L, tableIndex);
+		}
+
+		// Asteroid.classes[className] を積む。クラスの表なら true
+		bool PushClass(lua_State* L, const std::string& className) {
+			lua_getfield(L, LUA_REGISTRYINDEX, ClassTableRegistryKey);
+			lua_pushlstring(L, className.data(), className.size());
+			lua_rawget(L, -2);
+			lua_remove(L, -2);
+			return lua_istable(L, -1);
+		}
+
+		// Asteroid.instances[handle] を積む。インスタンスの表なら true
+		bool PushInstance(lua_State* L, std::int64_t handle) {
+			lua_getfield(L, LUA_REGISTRYINDEX, InstanceTableRegistryKey);
+			lua_rawgeti(L, -1, static_cast<lua_Integer>(handle));
+			lua_remove(L, -2);
+			return lua_istable(L, -1);
+		}
+
+		std::optional<PropertyType> ParsePropertyType(const char* name) {
+			if (!name) return std::nullopt;
+			static const std::pair<const char*, PropertyType> types[] = {
+				{ "Number", PropertyType::Number }, { "Integer", PropertyType::Integer },
+				{ "Boolean", PropertyType::Boolean }, { "String", PropertyType::String },
+				{ "Vector3", PropertyType::Vector3 }, { "GameObject", PropertyType::GameObject },
+			};
+			for (const auto& [text, type] : types) {
+				if (std::strcmp(name, text) == 0) return type;
+			}
+			return std::nullopt;
+		}
+
+		// スタックの index の値を、type の値として読む。型が合わなければ false
+		bool ReadValue(lua_State* L, int index, PropertyType type, PropertyValue& out) {
+			index = lua_absindex(L, index);
+			switch (type) {
+			case PropertyType::Number:
+				if (lua_type(L, index) != LUA_TNUMBER) return false;
+				out = static_cast<double>(lua_tonumber(L, index));
+				return true;
+			case PropertyType::Integer:
+				if (!lua_isinteger(L, index)) return false;
+				out = static_cast<std::int64_t>(lua_tointeger(L, index));
+				return true;
+			case PropertyType::Boolean:
+				if (lua_type(L, index) != LUA_TBOOLEAN) return false;
+				out = lua_toboolean(L, index) != 0;
+				return true;
+			case PropertyType::String: {
+				// lua_isstring は数値でも true になるので、型で調べる
+				if (lua_type(L, index) != LUA_TSTRING) return false;
+				size_t length = 0;
+				const char* text = lua_tolstring(L, index, &length);
+				out = std::string(text, length);
+				return true;
+			}
+			case PropertyType::Vector3: {
+				sol::object value(L, index);
+				if (!value.is<Vector3>()) return false;
+				out = value.as<Vector3>();
+				return true;
+			}
+			case PropertyType::GameObject: {
+				if (lua_isnil(L, index)) {
+					out = GameObjectValue{};
+					return true;
+				}
+				sol::object value(L, index);
+				if (!value.is<GameObjectRef>()) return false;
+				out = GameObjectValue{ value.as<GameObjectRef>().id };
+				return true;
+			}
+			}
+			return false;
+		}
+
+		// value を type の Lua の値として積む。value の型が type と合わなければ何も積まずに false
+		bool PushValue(lua_State* L, PropertyType type, const PropertyValue& value) {
+			switch (type) {
+			case PropertyType::Number:
+				if (auto* v = std::get_if<double>(&value)) { lua_pushnumber(L, *v); return true; }
+				return false;
+			case PropertyType::Integer:
+				if (auto* v = std::get_if<std::int64_t>(&value)) { lua_pushinteger(L, static_cast<lua_Integer>(*v)); return true; }
+				return false;
+			case PropertyType::Boolean:
+				if (auto* v = std::get_if<bool>(&value)) { lua_pushboolean(L, *v ? 1 : 0); return true; }
+				return false;
+			case PropertyType::String:
+				if (auto* v = std::get_if<std::string>(&value)) { lua_pushlstring(L, v->data(), v->size()); return true; }
+				return false;
+			case PropertyType::Vector3:
+				// 新しい userdata を作る（他のインスタンスや既定値と同じ値を共有しない）
+				if (auto* v = std::get_if<Vector3>(&value)) { sol::stack::push(L, *v); return true; }
+				return false;
+			case PropertyType::GameObject:
+				if (auto* v = std::get_if<GameObjectValue>(&value)) {
+					if (v->id == 0) {
+						lua_pushnil(L);
+					}
+					else {
+						sol::stack::push(L, GameObjectRef{ v->id });
+					}
+					return true;
+				}
+				return false;
+			}
+			return false;
+		}
 	}
 
 	struct ScriptSystem::Impl {
@@ -274,6 +392,9 @@ namespace EngineCore::Script {
 			// バインディング（GameObject:GetComponent）がインスタンスを引けるよう、インスタンス表をレジストリに置く
 			lua_getfield(L, -1, "instances");
 			lua_setfield(L, LUA_REGISTRYINDEX, InstanceTableRegistryKey);
+			// Inspector がプロパティの宣言を読めるよう、クラス表もレジストリに置く
+			lua_getfield(L, -1, "classes");
+			lua_setfield(L, LUA_REGISTRYINDEX, ClassTableRegistryKey);
 
 			lua_settop(L, base);
 		}
@@ -511,6 +632,104 @@ namespace EngineCore::Script {
 		if (it != m_Impl->instances.end()) {
 			it->second.faulted = false;
 			it->second.fault.clear();
+		}
+	}
+
+	std::vector<PropertyInfo> ScriptSystem::GetProperties(const std::string& className) const {
+		std::vector<PropertyInfo> properties;
+		lua_State* L = m_Impl->State();
+		const int base = lua_gettop(L);
+
+		if (PushClass(L, className)) {
+			const int classIndex = lua_gettop(L);
+			RawGetField(L, classIndex, "__propertyOrder");
+			const int orderIndex = lua_gettop(L);
+			RawGetField(L, classIndex, "__properties");
+			const int propertiesIndex = lua_gettop(L);
+
+			if (lua_istable(L, orderIndex) && lua_istable(L, propertiesIndex)) {
+				const lua_Integer count = static_cast<lua_Integer>(lua_rawlen(L, orderIndex));
+				for (lua_Integer i = 1; i <= count; ++i) {
+					lua_rawgeti(L, orderIndex, i);
+					if (lua_type(L, -1) == LUA_TSTRING) {
+						PropertyInfo info;
+						info.name = lua_tostring(L, -1);
+						lua_rawget(L, propertiesIndex);	// 名前を取り除いて、宣言の表を積む
+						const int declaration = lua_gettop(L);
+						if (lua_istable(L, declaration)) {
+							RawGetField(L, declaration, "type");
+							const auto type = ParsePropertyType(lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : nullptr);
+							RawGetField(L, declaration, "min");
+							if (lua_type(L, -1) == LUA_TNUMBER) info.min = lua_tonumber(L, -1);
+							RawGetField(L, declaration, "max");
+							if (lua_type(L, -1) == LUA_TNUMBER) info.max = lua_tonumber(L, -1);
+							RawGetField(L, declaration, "tooltip");
+							if (lua_type(L, -1) == LUA_TSTRING) info.tooltip = lua_tostring(L, -1);
+							if (type) {
+								info.type = *type;
+								properties.push_back(std::move(info));
+							}
+						}
+					}
+					lua_settop(L, propertiesIndex);
+				}
+			}
+		}
+
+		lua_settop(L, base);
+		return properties;
+	}
+
+	bool ScriptSystem::GetProperty(InstanceHandle handle, const PropertyInfo& property, PropertyValue& out) const {
+		lua_State* L = m_Impl->State();
+		const int base = lua_gettop(L);
+		bool succeeded = false;
+		if (PushInstance(L, handle)) {
+			RawGetField(L, -1, property.name.c_str());
+			succeeded = ReadValue(L, -1, property.type, out);
+		}
+		lua_settop(L, base);
+		return succeeded;
+	}
+
+	void ScriptSystem::SetProperty(InstanceHandle handle, const PropertyInfo& property, const PropertyValue& value) {
+		lua_State* L = m_Impl->State();
+		const int base = lua_gettop(L);
+		if (PushInstance(L, handle)) {
+			const int instanceIndex = lua_gettop(L);
+			lua_pushlstring(L, property.name.data(), property.name.size());
+			if (PushValue(L, property.type, value)) {
+				lua_rawset(L, instanceIndex);
+			}
+		}
+		lua_settop(L, base);
+	}
+
+	void ScriptSystem::ResetProperty(InstanceHandle handle, const PropertyInfo& property) {
+		const auto it = m_Impl->instances.find(handle);
+		if (it == m_Impl->instances.end()) {
+			return;
+		}
+
+		// 既定値を読む（Vector3 は SetProperty が新しい userdata を作るので、既定値と共有しない）
+		lua_State* L = m_Impl->State();
+		const int base = lua_gettop(L);
+		PropertyValue defaultValue;
+		bool found = false;
+		if (PushClass(L, it->second.className)) {
+			RawGetField(L, -1, "__properties");
+			if (lua_istable(L, -1)) {
+				RawGetField(L, -1, property.name.c_str());
+				if (lua_istable(L, -1)) {
+					RawGetField(L, -1, "default");
+					found = ReadValue(L, -1, property.type, defaultValue);
+				}
+			}
+		}
+		lua_settop(L, base);
+
+		if (found) {
+			SetProperty(handle, property, defaultValue);
 		}
 	}
 }

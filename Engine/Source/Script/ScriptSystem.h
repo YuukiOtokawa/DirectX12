@@ -2,10 +2,13 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "Engine/Public/EngineAPI.h"
+#include "Engine/Source/Utility/VectorClass.h"
 
 namespace EngineCore::General {
 	class GameObject;
@@ -14,6 +17,33 @@ namespace EngineCore::General {
 // Lua スクリプトの実行環境。Lua VM（lua_State）を1つ所有する（仕様書「スクリプト機能」）
 // ヘッダには Lua / sol2 の型を出さない（実装は ScriptSystem.cpp の Impl に閉じ込める）
 namespace EngineCore::Script {
+
+	// Class:Property(name, Type.xxx, options) で宣言されたプロパティの型
+	enum class PropertyType {
+		Number,
+		Integer,
+		Boolean,
+		String,
+		Vector3,
+		GameObject,
+	};
+
+	// Class:Property の宣言の内容（Inspector の表示用）
+	struct PropertyInfo {
+		std::string name;
+		PropertyType type = PropertyType::Number;
+		std::optional<double> min;
+		std::optional<double> max;
+		std::string tooltip;
+	};
+
+	// GameObject 型のプロパティの値。id が 0 なら未設定（Lua の nil）
+	struct GameObjectValue {
+		std::uint64_t id = 0;
+	};
+
+	// プロパティの値。PropertyType と同じ順（Number=double, Integer=int64, Boolean=bool, String, Vector3, GameObject）
+	using PropertyValue = std::variant<double, std::int64_t, bool, std::string, Vector3, GameObjectValue>;
 
 	class ENGINE_API ScriptSystem {
 		struct Impl;
@@ -69,5 +99,14 @@ namespace EngineCore::Script {
 		bool IsFaulted(InstanceHandle handle) const;
 		std::string GetFaultMessage(InstanceHandle handle) const;
 		void Resume(InstanceHandle handle);
+
+		// クラスのプロパティの宣言（宣言順）。クラスが無ければ空
+		std::vector<PropertyInfo> GetProperties(const std::string& className) const;
+		// インスタンスのプロパティの今の値。宣言と違う型の値が入っていたら（スクリプトが代入したなど） false
+		bool GetProperty(InstanceHandle handle, const PropertyInfo& property, PropertyValue& out) const;
+		// プロパティに値を入れる（Inspector での編集）。value の型は property.type に合わせること
+		void SetProperty(InstanceHandle handle, const PropertyInfo& property, const PropertyValue& value);
+		// プロパティを宣言の既定値に戻す
+		void ResetProperty(InstanceHandle handle, const PropertyInfo& property);
 	};
 }

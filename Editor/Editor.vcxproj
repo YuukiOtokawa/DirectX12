@@ -54,6 +54,7 @@
     <ClCompile Include="GUIController\LogWindowController.cpp" />
     <ClCompile Include="GUIController\InspectorWindowController.cpp" />
     <ClCompile Include="Inspector\MeshFieldDrawer.cpp" />
+    <ClCompile Include="Inspector\ScriptComponentDrawer.cpp" />
     <ClCompile Include="Utility\FilePicker.cpp" />
     <ClCompile Include="Inspector\InspectorRegistry.cpp" />
     <ClCompile Include="Inspector\TransformDrawer.cpp" />

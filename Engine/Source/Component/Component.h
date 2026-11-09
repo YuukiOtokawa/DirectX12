@@ -52,6 +52,10 @@ private: \
 		}
 		bool IsStarted() const { return m_IsStarted; }
 
+		// エディタの Drawer（InspectorRegistry）を引く名前。既定は GetTypeName()
+		// Lua のスクリプトはクラス名ごとに Drawer を登録できないので、ScriptComponent が "ScriptComponent" を返して共通の Drawer を使う
+		virtual const char* GetInspectorTypeName() const { return GetTypeName(); }
+
 		// GameObject::AddComponent が、owner を設定して配列に入れた直後に呼ぶ（Lua の Awake 用）
 		virtual void OnAttach() {}
 		// GameObject が破棄される直前（ObjectManager::RemoveObject）に呼ぶ。この時点ではまだ GameObject は有効（Lua の OnDestroy 用）

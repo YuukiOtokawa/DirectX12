@@ -19,6 +19,8 @@ namespace EngineCore::Script {
 
 	// レジストリ（LUA_REGISTRYINDEX）に置く、Lua 側のインスタンス表（Asteroid.instances）のキー
 	inline constexpr const char* InstanceTableRegistryKey = "Asteroid.instances";
+	// レジストリに置く、Lua 側のクラス表（Asteroid.classes）のキー
+	inline constexpr const char* ClassTableRegistryKey = "Asteroid.classes";
 
 	// GameObject / Transform / Vector3 を Lua のグローバルに登録し、prelude に渡す native 関数の表を作る
 	sol::table RegisterBindings(sol::state& lua);

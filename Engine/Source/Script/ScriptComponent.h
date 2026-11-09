@@ -22,6 +22,8 @@ namespace EngineCore::Script {
 
 		// 見出しと Add Component に使う名前。Lua のクラス名を返す
 		const char* GetTypeName() const override { return m_ScriptClassName.c_str(); }
+		// Inspector は全クラス共通の Drawer（Editor/Inspector/ScriptComponentDrawer.cpp）で描く
+		const char* GetInspectorTypeName() const override { return "ScriptComponent"; }
 		const std::string& GetScriptClassName() const { return m_ScriptClassName; }
 		std::int64_t GetInstanceHandle() const { return m_Handle; }
 
