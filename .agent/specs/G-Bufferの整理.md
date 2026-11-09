@@ -1,8 +1,8 @@
 # G-Bufferの整理
 
-- 状態: 段階1 実装確認済み（コミット `09700e0`） / 段階2・2.5 実装確認済み（コミット `374724d`） / 段階3 実装済み・ユーザー確認待ち（未コミット）
-- 更新日: 2026-11-04
-- 動作検証: 段階1・2・2.5は実施済み（条件と結果は「受け入れ条件と検証」）。段階3は未実施
+- 状態: 段階1 実装確認済み（コミット `09700e0`） / 段階2・2.5 実装確認済み（コミット `374724d`） / 段階3 実装確認済み（コミット `eab8580`、`bd40581`）。G-Bufferの整理としては完了
+- 更新日: 2026-11-09
+- 動作検証: 全段階で実施済み（条件と結果は「受け入れ条件と検証」）
 - 関連資料: [TODO.md](../../TODO.md)「PositionBufferを深度バッファに切り替える・G-Bufferの整理」
 
 ## 進捗
@@ -12,7 +12,7 @@
 | 1 | PositionBufferを廃止し、Deferredで深度からワールド座標を復元する | 実装確認済み（コミット `09700e0`） |
 | 2 | G-Buffer 4枚のフォーマットを見直してメモリと帯域を減らす | 実装確認済み（コミット `374724d`） |
 | 2.5 | `EmissionColor` の既定値を (0,0,0,1) にする（地面の白飛びの修正） | 実装確認済み（コミット `374724d`） |
-| 3 | GeometryのARM（AO/Roughness/Metallic）書き込みのずれと、float プロパティの既定値を直す | 実装済み・ユーザー確認待ち（未コミット） |
+| 3 | GeometryのARM（AO/Roughness/Metallic）書き込みのずれと、float プロパティの既定値を直す | 実装確認済み（コミット `eab8580`、`bd40581`） |
 
 段階2の作業項目:
 
@@ -166,9 +166,9 @@ output.Material = float4(arm.r, arm.g * Material.Roughness, arm.b * Material.Met
 - ユーザー確認（2026-11-04）: ビルド、起動、見た目、影、リサイズとも問題なし。
   - ファイルピッカー表示中に `wil::ResultException` の初回例外が出るが、以前から出ており停止はしない（G-Bufferとは無関係）。
 
-### 段階3
+### 段階3（2026-11-09）
 
-未実施（ユーザー確認待ち）。確認項目:
+ユーザーがビルド・確認してコミットした（`eab8580`、`bd40581`）。確認項目:
 
 - ビルドと起動時のシェーダーコンパイル（Logにエラーがないこと）。
 - 既定のマテリアル（GroundPlane）のInspector初期値が Metallic 0 / Specular 0.5 / Roughness 0.5 / Normal Weight 1 になっていること。
@@ -176,7 +176,17 @@ output.Material = float4(arm.r, arm.g * Material.Roughness, arm.b * Material.Met
 - Metallic を1、Roughness を0に近づけると金属らしい反射になり、Deferredで値の向きが合っていること（Roughness を上げるとハイライトが広がり、Metallic を上げると環境光の拡散が消える）。
 - 法線マップを割り当てた物体で、凹凸が見えること（NormalWeight=1 になったため）。
 
+## 残った課題（この仕様書の範囲外）
+
+G-Bufferの整理は完了した。作業中に見つかった次の点は、それぞれ別の作業として扱う。
+
+- ライティングの式（`Deferred.hlsl`）: スペキュラに `LightColor * NoL` が掛かっていない、IBLの拡散が `* 10` で強すぎる、IBLのスペキュラがない。詳細は「段階3」の節。
+- Specular パラメータが効いていない。Material.a に書き、誘電体の F0 を `0.08 * Specular` にする案がある。
+- `SpriteRenderer` がDeferredより前に描かれると、カメラ定数（`InverseViewProjection`、`CameraPosition`）を上書きする。
+- 深度をGraphics Debug Windowに表示するには、フレーム末に `PIXEL_SHADER_RESOURCE` へ遷移させる仕組みが必要。
+- シャドウの範囲がカメラ位置に追従するが、テクセル単位のスナップがない（ちらつく可能性、未確認）。
+- リサイズ中に描画が引き伸ばされる（`ApplyPendingResizes` 側）。
+
 ## 未決定事項
 
 - 空きチャンネル（Color.a、Material.a）の使い道。
-- 段階3（ARMの修正）を行うか、行う時期。

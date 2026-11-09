@@ -13,7 +13,7 @@
 - [x] assertを避ける
   - クラッシュさせない
   - エディターを動かしたままエラー状態を表示して直せるようにする
-- [ ] PositionBufferを深度バッファに切り替える・G-Bufferの整理
+- [x] PositionBufferを深度バッファに切り替える・G-Bufferの整理
   - Positionは画面内座標と深度で計算するようにする
   - バッファがfloat2個分余るので活用方法求
   - G-Bufferを整理してメモリを節約
