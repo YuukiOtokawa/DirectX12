@@ -1,7 +1,7 @@
 #include "Common.hlsli"
 
 // IBL（環境光）の強さ。直接光との釣り合いを見て調整する
-static const float IBL_INTENSITY = 1.0f;
+static const float IBL_INTENSITY = 0.5f;
 
 // 方向ベクトル（単位ベクトル）-> 正距円筒の環境マップのUV
 // （SampleLevelでミップを明示するので、u=0/1 の継ぎ目で微分が飛んでも問題ない）
