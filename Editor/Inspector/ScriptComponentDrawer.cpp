@@ -136,6 +136,13 @@ namespace {
 			return;
 		}
 
+		// クラスのファイルが消えた・名前が変わった。フィールドは残っていて、同じ名前のファイルが戻れば再接続する
+		if (system->IsMissing(handle)) {
+			ImGui::TextColored(WarningColor, "Missing Script: %s.lua", script.GetScriptClassName().c_str());
+			ImGui::TextDisabled("The file was removed or renamed. Values are kept until the file comes back.");
+			return;
+		}
+
 		ImGui::PushID(&component);
 
 		// 実行時エラーで停止しているとき

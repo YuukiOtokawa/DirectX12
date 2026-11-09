@@ -10,6 +10,7 @@ Rotator:Property("spinning", Type.Boolean, { default = true })
 Rotator:Property("label", Type.String, { default = "rotator", tooltip = "used in log messages" })
 Rotator:Property("logInterval", Type.Integer, { default = 0, min = 0, max = 10, tooltip = "seconds between log messages (0 = off)" })
 Rotator:Property("partner", Type.GameObject, { tooltip = "if set, this object also spins" })
+Rotator:Property("text", Type.String, { default = "test text", tooltip = "additional text for log messages" })
 
 function Rotator:Awake()
     -- Property に無いフィールドも自由に持てる（Inspector には出ない）
@@ -23,7 +24,7 @@ function Rotator:Start()
 end
 
 local function spin(transform, delta)
-    transform.rotation = transform.rotation + delta
+    transform.rotation = transform.rotation - delta
 end
 
 function Rotator:Update(dt)

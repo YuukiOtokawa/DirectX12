@@ -27,6 +27,8 @@ namespace Editor {
 		m_Engine.Initialize(hWnd, EngineCore::ResourcePath::Layout::Repository);
 		// エディタだけ、スクリプトの無限ループ・長すぎる処理を打ち切る（読み込みより前に有効にする）
 		m_Engine.GetScriptSystem().SetWatchdogEnabled(true);
+		// エディタだけ、Assets/Scripts の .lua を保存したら読み直す
+		m_Engine.GetScriptSystem().SetHotReloadEnabled(true);
 	}
 
 	EditorApp::~EditorApp() {

@@ -48,6 +48,9 @@ namespace EngineCore {
 		Time::Tick();
 		Input::Update();
 
+		// スクリプトのホットリロード（エディタだけ）。コールバックの途中でクラスが入れ替わらないよう、オブジェクトの Update より前に行う
+		m_ScriptSystem->Update();
+
 		// 前フレームのGUIで要求された削除を、コマンド記録前に処理する
 		m_ObjectManager->FlushRemovedObjects();
 

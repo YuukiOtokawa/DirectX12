@@ -33,6 +33,11 @@ namespace EngineCore::Manager {
 			return m_Creators.find(name) != m_Creators.end();
 		}
 
+		// 登録を外す（Lua のスクリプトのファイルが消えたとき）。作成済みのコンポーネントには影響しない
+		void UnregisterComponent(const std::string& name) {
+			m_Creators.erase(name);
+		}
+
 		std::unique_ptr<Component> CreateComponent(const std::string& name);
 
 		std::vector<std::string> GetRegisteredComponentNames() const;

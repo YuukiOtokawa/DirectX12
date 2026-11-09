@@ -80,6 +80,14 @@ namespace EngineCore::Script {
 		// エラーはログに出し、残りのファイルは続けて読む
 		void LoadScripts();
 
+		// ホットリロード（エディタだけ有効にする）。有効なら Update が HotReloadIntervalSeconds ごとにフォルダを調べ、
+		// 変わったファイルを読み直す・増えたファイルを登録する・消えたファイルのクラスを Missing Script にする
+		static constexpr double HotReloadIntervalSeconds = 0.5;
+		void SetHotReloadEnabled(bool enabled);
+		bool IsHotReloadEnabled() const;
+		// 毎フレーム、オブジェクトの Update より前に呼ぶ（Engine::Update）。読み直しはここでだけ行う
+		void Update();
+
 		bool HasClass(const std::string& className) const;
 		// 読み込めたクラス名（名前順）
 		std::vector<std::string> GetClassNames() const;
@@ -99,6 +107,8 @@ namespace EngineCore::Script {
 		bool IsFaulted(InstanceHandle handle) const;
 		std::string GetFaultMessage(InstanceHandle handle) const;
 		void Resume(InstanceHandle handle);
+		// クラスのファイルが消えて Missing Script になっているか。フィールドは残っていて、同じ名前のファイルが戻ると再接続する
+		bool IsMissing(InstanceHandle handle) const;
 
 		// クラスのプロパティの宣言（宣言順）。クラスが無ければ空
 		std::vector<PropertyInfo> GetProperties(const std::string& className) const;

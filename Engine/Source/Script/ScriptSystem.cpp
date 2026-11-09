@@ -283,20 +283,40 @@ namespace EngineCore::Script {
 			std::uint64_t ownerId = 0;
 			bool faulted = false;
 			std::string fault;
+			// クラスのファイルが消えた（Missing Script）。フィールドは残し、コールバックは呼ばない
+			bool missing = false;
+		};
+
+		// 監視している .lua ファイル
+		struct ScriptFile {
+			fs::file_time_type lastWrite{};
+			// このファイルが定義しているクラス名。読み込みに失敗して、まだ一度もクラスを定義していなければ空
+			std::string className;
 		};
 
 		sol::state lua;
 		bool watchdogEnabled = false;
 		bool running = false;
+		bool hotReloadEnabled = false;
+		Clock::time_point nextPoll{};
+		bool warnedMissingFolder = false;
 
 		// prelude の Asteroid 表の関数（レジストリの参照）
 		int refCall = LUA_NOREF;
 		int refCreateInstance = LUA_NOREF;
 		int refDestroyInstance = LUA_NOREF;
 		int refRegisterClass = LUA_NOREF;
+		int refReloadClass = LUA_NOREF;
 		int refSetLoading = LUA_NOREF;
 
+		// 使えるクラス（Add Component に出る）
 		std::set<std::string> classNames;
+		// ファイルが消えたクラス。Lua 側のクラスの表は残っていて、同じ名前のファイルが戻ると再接続する
+		std::set<std::string> missingClasses;
+		// クラス名 → そのクラスを定義しているファイル
+		std::map<std::string, fs::path> classOwners;
+		// 監視している .lua ファイル（パス順）
+		std::map<fs::path, ScriptFile> files;
 		// 呼び出しの途中で要素が増減しても他の要素が動かないよう、std::map にする
 		std::map<InstanceHandle, InstanceInfo> instances;
 		InstanceHandle nextHandle = 1;
@@ -332,7 +352,7 @@ namespace EngineCore::Script {
 		// Asteroid.call(handle, method[, deltaTime])。失敗したらインスタンスを停止してログに出す
 		void CallMethod(InstanceHandle handle, const char* method, const float* deltaTime) {
 			const auto it = instances.find(handle);
-			if (it == instances.end() || it->second.faulted) {
+			if (it == instances.end() || it->second.faulted || it->second.missing) {
 				return;
 			}
 			const std::string className = it->second.className;
@@ -387,6 +407,7 @@ namespace EngineCore::Script {
 			refCreateInstance = takeFunction("createInstance");
 			refDestroyInstance = takeFunction("destroyInstance");
 			refRegisterClass = takeFunction("registerClass");
+			refReloadClass = takeFunction("reloadClass");
 			refSetLoading = takeFunction("setLoading");
 
 			// バインディング（GameObject:GetComponent）がインスタンスを引けるよう、インスタンス表をレジストリに置く
@@ -400,8 +421,10 @@ namespace EngineCore::Script {
 		}
 
 		// 1つのファイルを実行し、戻り値をクラス className として登録する。エラーならログに出して false
+		// reload が true なら、登録済みのクラスの中身を入れ替える（Asteroid.reloadClass）。型が変わったプロパティの名前を typeChanged に入れる
 		// chunkName はエラー文に出る名前（"Rotator.lua:12: ..." の "Rotator.lua"）
-		bool LoadClass(const std::string& chunkName, const std::string& className, const std::string& source) {
+		bool LoadClass(const std::string& chunkName, const std::string& className, const std::string& source,
+			bool reload, std::vector<std::string>* typeChanged) {
 			lua_State* L = State();
 			const int base = lua_gettop(L);
 
@@ -418,10 +441,22 @@ namespace EngineCore::Script {
 
 			if (status == LUA_OK) {
 				// スタック: [handler] [ファイルの戻り値]
-				lua_rawgeti(L, LUA_REGISTRYINDEX, refRegisterClass);
+				lua_rawgeti(L, LUA_REGISTRYINDEX, reload ? refReloadClass : refRegisterClass);
 				lua_pushlstring(L, className.data(), className.size());
 				lua_pushvalue(L, base + 2);
-				status = lua_pcall(L, 2, 0, base + 1);
+				status = lua_pcall(L, 2, 1, base + 1);
+
+				// reloadClass は型が変わったプロパティの名前の配列を返す
+				if (status == LUA_OK && typeChanged && lua_istable(L, -1)) {
+					const lua_Integer count = static_cast<lua_Integer>(lua_rawlen(L, -1));
+					for (lua_Integer i = 1; i <= count; ++i) {
+						lua_rawgeti(L, -1, i);
+						if (lua_type(L, -1) == LUA_TSTRING) {
+							typeChanged->push_back(lua_tostring(L, -1));
+						}
+						lua_pop(L, 1);
+					}
+				}
 			}
 
 			const bool succeeded = status == LUA_OK;
@@ -431,6 +466,164 @@ namespace EngineCore::Script {
 			}
 			lua_settop(L, base);
 			return succeeded;
+		}
+
+		std::vector<InstanceHandle> InstancesOf(const std::string& className) const {
+			std::vector<InstanceHandle> handles;
+			for (const auto& [handle, info] : instances) {
+				if (info.className == className) {
+					handles.push_back(handle);
+				}
+			}
+			return handles;
+		}
+
+		void RegisterFactory(const std::string& className) {
+			auto* factory = Manager::ComponentFactory::GetInstance();
+			if (!factory->IsRegistered(className)) {
+				factory->RegisterComponent(className, [className]() -> std::unique_ptr<General::Component> {
+					return std::make_unique<ScriptComponent>(className);
+				});
+			}
+		}
+
+		// クラスのファイルが消えた。付いているインスタンスは Missing Script にし、Add Component から外す
+		void MarkMissing(const std::string& className) {
+			if (classNames.erase(className) == 0) {
+				return;
+			}
+			missingClasses.insert(className);
+			classOwners.erase(className);
+			Manager::ComponentFactory::GetInstance()->UnregisterComponent(className);
+			for (const InstanceHandle handle : InstancesOf(className)) {
+				instances[handle].missing = true;
+			}
+		}
+
+		// 1つのファイルを（再）読み込みする。ファイルの更新時刻は呼び出し側が file に入れておく
+		void LoadFile(const fs::path& root, const fs::path& path, ScriptFile& file) {
+			std::error_code relativeError;
+			const fs::path relative = fs::relative(path, root, relativeError);
+			const std::string chunkName = ToUtf8(relativeError ? path : relative);
+			// クラス名はファイル名（拡張子なし）
+			const std::string className = ToUtf8(path.stem());
+
+			// 同じクラス名を別のファイルが定義している
+			const auto owner = classOwners.find(className);
+			if (owner != classOwners.end() && owner->second != path) {
+				LogError(chunkName + ": class '" + className + "' is already defined by " + ToUtf8(owner->second.filename()) + " (skipped)");
+				return;
+			}
+			// C++ のコンポーネントと同じ名前（自分が登録したクラス・消えたクラスの名前は除く）
+			const bool knownClass = classNames.count(className) != 0 || missingClasses.count(className) != 0;
+			if (!knownClass && Manager::ComponentFactory::GetInstance()->IsRegistered(className)) {
+				LogError(chunkName + ": '" + className + "' is the name of a C++ component (skipped; rename the file)");
+				return;
+			}
+
+			std::string source;
+			if (!ReadFile(path, source)) {
+				// エディタが書き込み中などで読めないときは、次の確認でもう一度読む
+				file.lastWrite = {};
+				LogError("Failed to read " + chunkName);
+				return;
+			}
+
+			const auto start = Clock::now();
+			std::vector<std::string> typeChanged;
+			if (!LoadClass(chunkName, className, source, knownClass, &typeChanged)) {
+				if (classNames.count(className) != 0) {
+					EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+						"[Lua] " + chunkName + " has errors; " + className + " keeps running the previous version");
+				}
+				return;
+			}
+			const double milliseconds = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+
+			file.className = className;
+			classOwners[className] = path;
+			classNames.insert(className);
+			const bool wasMissing = missingClasses.erase(className) != 0;
+			RegisterFactory(className);
+
+			if (!knownClass) {
+				EngineCore::Log::Write(EngineCore::Log::Level::Info,
+					"[Lua] Loaded class " + className + " from " + chunkName + " (" + std::to_string(milliseconds) + " ms)");
+				return;
+			}
+
+			// ホットリロード: 停止・Missing を解除して OnReload を呼ぶ（Awake / Start は呼び直さない）
+			EngineCore::Log::Write(EngineCore::Log::Level::Info,
+				std::string("[Lua] ") + (wasMissing ? "Reconnected " : "Reloaded ") + className + " from " + chunkName +
+				" (" + std::to_string(milliseconds) + " ms)");
+			for (const auto& name : typeChanged) {
+				EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+					"[Lua] " + className + "." + name + ": the property type changed; reset to the default value");
+			}
+			const auto handles = InstancesOf(className);
+			for (const InstanceHandle handle : handles) {
+				auto& info = instances[handle];
+				info.faulted = false;
+				info.fault.clear();
+				info.missing = false;
+			}
+			for (const InstanceHandle handle : handles) {
+				CallMethod(handle, "OnReload", nullptr);
+			}
+		}
+
+		// スクリプトのフォルダを調べ、増えた・変わったファイルを読み込み、消えたファイルのクラスを Missing にする
+		void Scan() {
+			const fs::path root = EngineCore::ResourcePath::Script("");
+
+			std::map<fs::path, fs::file_time_type> current;
+			std::error_code ec;
+			if (fs::is_directory(root, ec)) {
+				warnedMissingFolder = false;
+				for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+					std::error_code fileError;
+					if (it->is_regular_file(fileError) && IsLuaFile(it->path())) {
+						const auto time = fs::last_write_time(it->path(), fileError);
+						if (!fileError) {
+							current[it->path()] = time;
+						}
+					}
+				}
+				if (ec) {
+					LogError("Failed to list scripts in " + ToUtf8(root) + ": " + ec.message());
+					return;	// 一覧が不完全なので、消えたファイルの扱いをしない
+				}
+			}
+			else if (!warnedMissingFolder) {
+				warnedMissingFolder = true;
+				EngineCore::Log::Write(EngineCore::Log::Level::Warning, "[Lua] Script folder not found: " + ToUtf8(root));
+			}
+
+			// 消えたファイル
+			for (auto it = files.begin(); it != files.end();) {
+				if (current.count(it->first) != 0) {
+					++it;
+					continue;
+				}
+				const std::string& className = it->second.className;
+				if (!className.empty() && classOwners.count(className) != 0 && classOwners[className] == it->first) {
+					EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+						"[Lua] " + ToUtf8(it->first.filename()) + " was removed or renamed; " + className + " components are now Missing Script");
+					MarkMissing(className);
+				}
+				it = files.erase(it);
+			}
+
+			// 増えた・変わったファイル（パス順。クラス名が重複したときに、どちらが残るかを決めるため）
+			for (const auto& [path, time] : current) {
+				const auto found = files.find(path);
+				if (found != files.end() && found->second.lastWrite == time) {
+					continue;
+				}
+				ScriptFile& file = files[path];
+				file.lastWrite = time;
+				LoadFile(root, path, file);
+			}
 		}
 	};
 
@@ -500,63 +693,33 @@ namespace EngineCore::Script {
 	}
 
 	void ScriptSystem::LoadScripts() {
-		const fs::path root = EngineCore::ResourcePath::Script("");
+		m_Impl->Scan();
+		m_Impl->nextPoll = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(HotReloadIntervalSeconds));
+	}
 
-		std::error_code ec;
-		if (!fs::is_directory(root, ec)) {
-			EngineCore::Log::Write(EngineCore::Log::Level::Warning, "[Lua] Script folder not found: " + ToUtf8(root));
+	void ScriptSystem::SetHotReloadEnabled(bool enabled) {
+		m_Impl->hotReloadEnabled = enabled;
+	}
+
+	bool ScriptSystem::IsHotReloadEnabled() const {
+		return m_Impl->hotReloadEnabled;
+	}
+
+	void ScriptSystem::Update() {
+		if (!m_Impl->hotReloadEnabled) {
 			return;
 		}
-
-		std::vector<fs::path> files;
-		for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-			std::error_code fileError;
-			if (it->is_regular_file(fileError) && IsLuaFile(it->path())) {
-				files.push_back(it->path());
-			}
+		const auto now = Clock::now();
+		if (now < m_Impl->nextPoll) {
+			return;
 		}
-		if (ec) {
-			LogError("Failed to list scripts in " + ToUtf8(root) + ": " + ec.message());
-		}
-		// 読む順をパス順に固定する（クラス名が重複したときに、どちらが残るかを決めるため）
-		std::sort(files.begin(), files.end());
+		m_Impl->nextPoll = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(HotReloadIntervalSeconds));
+		m_Impl->Scan();
+	}
 
-		auto* factory = Manager::ComponentFactory::GetInstance();
-		for (const auto& file : files) {
-			std::error_code relativeError;
-			const fs::path relative = fs::relative(file, root, relativeError);
-			const std::string chunkName = ToUtf8(relativeError ? file : relative);
-			// クラス名はファイル名（拡張子なし）
-			const std::string className = ToUtf8(file.stem());
-
-			if (m_Impl->classNames.count(className) != 0) {
-				LogError(chunkName + ": class '" + className + "' is already defined by another file (skipped)");
-				continue;
-			}
-			if (factory->IsRegistered(className)) {
-				LogError(chunkName + ": '" + className + "' is the name of a C++ component (skipped; rename the file)");
-				continue;
-			}
-
-			std::string source;
-			if (!ReadFile(file, source)) {
-				LogError("Failed to read " + chunkName);
-				continue;
-			}
-
-			const auto start = Clock::now();
-			if (!m_Impl->LoadClass(chunkName, className, source)) {
-				continue;
-			}
-			m_Impl->classNames.insert(className);
-			factory->RegisterComponent(className, [className]() -> std::unique_ptr<General::Component> {
-				return std::make_unique<ScriptComponent>(className);
-			});
-
-			const double milliseconds = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-			EngineCore::Log::Write(EngineCore::Log::Level::Info,
-				"[Lua] Loaded class " + className + " from " + chunkName + " (" + std::to_string(milliseconds) + " ms)");
-		}
+	bool ScriptSystem::IsMissing(InstanceHandle handle) const {
+		const auto it = m_Impl->instances.find(handle);
+		return it != m_Impl->instances.end() && it->second.missing;
 	}
 
 	bool ScriptSystem::HasClass(const std::string& className) const {

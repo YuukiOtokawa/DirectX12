@@ -180,13 +180,66 @@ function Asteroid.setLoading(value)
     loading = value
 end
 
--- ファイルを実行した戻り値を、クラスとして登録する
-function Asteroid.registerClass(name, cls)
+local function checkClass(name, cls)
     if type(cls) ~= "table" or rawget(cls, "__isComponentClass") ~= true then
         error(name .. ".lua must return the class created by Script.Component() (add 'return " .. name .. "' at the end)", 0)
     end
+end
+
+-- ファイルを実行した戻り値を、クラスとして登録する
+function Asteroid.registerClass(name, cls)
+    checkClass(name, cls)
     rawset(cls, "__className", name)
     classes[name] = cls
+end
+
+-- ホットリロード。登録済みのクラスの表の中身を、新しく実行したファイルの戻り値（newCls）で入れ替える
+-- クラスの表そのものと __instanceMeta は使い続けるので、インスタンスはそのまま新しい関数を使う。インスタンスのフィールドは残る
+-- プロパティ: 増えたもの・型が変わったものは既定値を入れる。消えたものはフィールドを残す。既定値だけ変わったものは今の値のまま
+-- 戻り値: 型が変わったプロパティの名前の配列（C++ が Warning を出す）
+function Asteroid.reloadClass(name, newCls)
+    checkClass(name, newCls)
+    local cls = classes[name]
+    if not cls then
+        Asteroid.registerClass(name, newCls)
+        return {}
+    end
+
+    local oldProperties = rawget(cls, "__properties")
+    local meta = rawget(cls, "__instanceMeta")
+
+    -- 走査中に既存のキーへ nil を入れるのは Lua で許されている
+    for key in pairs(cls) do
+        rawset(cls, key, nil)
+    end
+    for key, value in pairs(newCls) do
+        rawset(cls, key, value)
+    end
+    -- newCls が作った __instanceMeta（newCls を指している）は使わず、元のものを戻す（元のものは cls を指している）
+    rawset(cls, "__instanceMeta", meta)
+    rawset(cls, "__className", name)
+
+    local newProperties = rawget(cls, "__properties")
+    local typeChanged = {}
+    for _, propertyName in ipairs(rawget(cls, "__propertyOrder")) do
+        local old = oldProperties[propertyName]
+        if old and old.type ~= newProperties[propertyName].type then
+            table.insert(typeChanged, propertyName)
+        end
+    end
+
+    for _, instance in pairs(instances) do
+        if getmetatable(instance) == meta then
+            for _, propertyName in ipairs(rawget(cls, "__propertyOrder")) do
+                local property = newProperties[propertyName]
+                local old = oldProperties[propertyName]
+                if old == nil or old.type ~= property.type then
+                    rawset(instance, propertyName, copyValue(property.default, property.type))
+                end
+            end
+        end
+    end
+    return typeChanged
 end
 
 function Asteroid.createInstance(handle, name, gameObject)
