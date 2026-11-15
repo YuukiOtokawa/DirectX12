@@ -68,6 +68,6 @@ PS_OUTPUT_GEOMETRY pix(PS_INPUT input)
     float4 arm = _ArmMap.Sample(Sampler, input.TexCoord);
     output.Material = float4(arm.r, arm.g * Material.Roughness, arm.b * Material.Metallic, Material.Specular);
     output.Emission = Material.EmissionColor;
-
+output.Color = float4(frac(Time).xxx, 1);
     return output;
 }

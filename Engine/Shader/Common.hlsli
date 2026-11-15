@@ -29,6 +29,18 @@ cbuffer ObjectConstantBuffer : register(b2)
 };
 
 
+// フレーム単位の値。RenderManager::DrawGeometryBegin で毎パス書き込む（C++ 側は FRAME_CONSTANT）
+cbuffer FrameConstantBuffer : register(b4)
+{
+    float  Time;            // 起動からの経過秒数（EngineCore::Time::GetTime）
+    float  DeltaTime;       // 前フレームからの経過秒数（0.25秒で頭打ち）
+    uint   FrameIndex;      // Tick した回数
+    float  FramePadding;
+    float2 ScreenSize;      // G-Buffer・深度の大きさ（1920x1080）
+    float2 InvScreenSize;   // 1 / ScreenSize
+};
+
+
 // シェーダ側で独自のマテリアル cbuffer (register(b3)) を定義したい場合は、
 // Common.hlsli を include する前に CUSTOM_MATERIAL_CBUFFER を #define する。
 // その場合、下記の共有マテリアル定義は無効化される（Unity風の per-shader プロパティ運用）。
@@ -95,6 +107,12 @@ Texture2D<float4> TextureEmission : register(t4);
 Texture2D<float4> TextureEnviroment : register(t5);
 Texture2D<float4> TextureShadow : register(t6);
 Texture2D<float4> TextureSceneColor : register(t7);
+// タイル可能な 3D ノイズ（R16G16_UNORM、128^3）。RenderManager::CreateNoiseTexture3D が作る。
+//   x: グラディエントノイズ（-1..1 を 0..1 で保存）
+//   y: Worley（反転した F1。特徴点で 1、セルの境目で 0 に近い）
+// uv = 格子座標 / NOISE_3D_PERIOD で、Sampler（WRAP）を使い SampleLevel でサンプルする
+Texture3D<float2> TextureNoise3D : register(t8);
+static const float NOISE_3D_PERIOD = 32.0f; // RenderManager.cpp の kNoise3DPeriod と一致させること
 
 SamplerState Sampler : register(s0);
 SamplerState SamplerClamp : register(s1); // シャドウマップ用（WRAPだと範囲外で影が繰り返す）

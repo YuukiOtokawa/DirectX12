@@ -5,12 +5,18 @@
 #include "Engine/Source/Utility/DDSTextureLoader12.h"
 #include "Engine/Source/Utility/Log.h"
 #include "Engine/Source/Utility/ResourcePath.h"
+#include "Engine/Source/Utility/FrameTime.h"
 #include "dxgiformat.h"
 #include <d3dcompiler.h>
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
+#include <numeric>
+#include <random>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
+#include <vector>
 #pragma comment(lib, "d3dcompiler.lib")
 using namespace DirectX;
 
@@ -141,8 +147,8 @@ void RenderManager::Init(HWND hWnd)
 	// RootSignature
 	{
 
-		D3D12_ROOT_PARAMETER		rootParameters[13]{};
-		D3D12_DESCRIPTOR_RANGE		range[13]{};
+		D3D12_ROOT_PARAMETER		rootParameters[15]{};
+		D3D12_DESCRIPTOR_RANGE		range[15]{};
 
 
 		// ConstantBuffer
@@ -189,6 +195,39 @@ void RenderManager::Init(HWND hWnd)
 			rootParameters[i].DescriptorTable.NumDescriptorRanges = 1;
 			rootParameters[i].DescriptorTable.pDescriptorRanges = &range[i];
 		}
+
+
+		// FrameConstantBuffer (b4)。既存の番号をずらさないよう末尾に置く（CONSTANT_TYPE::FRAME = 13）
+		{
+			unsigned int i = (unsigned int)CONSTANT_TYPE::FRAME;
+			range[i].NumDescriptors = 1;
+			range[i].BaseShaderRegister = 4;
+			range[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
+			range[i].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+
+			rootParameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			rootParameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+			rootParameters[i].DescriptorTable.NumDescriptorRanges = 1;
+			rootParameters[i].DescriptorTable.pDescriptorRanges = &range[i];
+		}
+		static_assert((unsigned int)CONSTANT_TYPE::FRAME == MATERIAL_TEX_ROOT_PARAM + 1, "FRAME はルートパラメータの末尾に置く");
+
+
+		// 3D ノイズ (t8)。FRAME の次に置く（TEXTURE_TYPE::NOISE_3D = 14）
+		{
+			unsigned int i = (unsigned int)TEXTURE_TYPE::NOISE_3D;
+			range[i].NumDescriptors = 1;
+			range[i].BaseShaderRegister = 8;
+			range[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+			range[i].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+
+			rootParameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			rootParameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+			rootParameters[i].DescriptorTable.NumDescriptorRanges = 1;
+			rootParameters[i].DescriptorTable.pDescriptorRanges = &range[i];
+		}
+		static_assert((unsigned int)TEXTURE_TYPE::NOISE_3D == (unsigned int)CONSTANT_TYPE::FRAME + 1, "NOISE_3D はルートパラメータの末尾に置く");
+		static_assert((unsigned int)TEXTURE_TYPE::NOISE_3D + 1 == 15, "rootParameters の要素数と合わせる");
 
 
 		// StaticSampler
@@ -374,8 +413,26 @@ void RenderManager::DrawGeometryBegin() {
 	// Root signature
     m_GraphicsCommandList->SetGraphicsRootSignature(m_RootSignature.Get());
 
+	// フレーム単位の定数（b4）。ルートシグネチャを設定し直すとバインドが消えるので、パスごとにここで書く
+	{
+		FRAME_CONSTANT frameConstant{};
+		frameConstant.Time = static_cast<float>(Time::GetTime());
+		frameConstant.DeltaTime = Time::GetDeltaTime();
+		frameConstant.FrameIndex = static_cast<unsigned int>(Time::GetFrameCount());
+		frameConstant.ScreenSize[0] = 1920.0f;
+		frameConstant.ScreenSize[1] = 1080.0f;
+		frameConstant.InvScreenSize[0] = 1.0f / 1920.0f;
+		frameConstant.InvScreenSize[1] = 1.0f / 1080.0f;
+		SetConstant(CONSTANT_TYPE::FRAME, &frameConstant, sizeof(frameConstant));
+	}
+
 	// マテリアルテクスチャ（space1）の初期化を保証（初回のみ実行）
 	EnsureMaterialTextureSetup();
+
+	// 3D ノイズ（t8）。ルートシグネチャを設定し直すとバインドが消えるので、b4 と同じくパスごとにここでバインドする
+	if (m_NoiseTexture3D) {
+		SetTexture(TEXTURE_TYPE::NOISE_3D, m_NoiseTexture3D.get());
+	}
 
 	// 定数バッファリングのリセットはここでは行わない。
 	// 1フレームに複数パス（シャドウ→GameView→SceneView→BackBuffer）が
@@ -1354,7 +1411,7 @@ std::unique_ptr<TEXTURE> RenderManager::LoadTexture(const char* FileName)
 
 
 
-ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType, const char* vsEntry, const char* psEntry)
+ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode)
 {
 
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineStateDesc{};
@@ -1477,7 +1534,12 @@ ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* ShaderFile
 
 
 	//ラスタライザステート
-	pipelineStateDesc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+	switch (cullMode) {
+	case CullMode::None:  pipelineStateDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;  break;
+	case CullMode::Front: pipelineStateDesc.RasterizerState.CullMode = D3D12_CULL_MODE_FRONT; break;
+	case CullMode::Back:
+	default:              pipelineStateDesc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;  break;
+	}
 	pipelineStateDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
 	pipelineStateDesc.RasterizerState.FrontCounterClockwise = FALSE;
 	pipelineStateDesc.RasterizerState.DepthBias = 0;
@@ -1703,6 +1765,178 @@ std::unique_ptr<TEXTURE> RenderManager::CreateSolidTexture(const uint8_t (&pixel
 	return texture;
 }
 
+namespace {
+	// 3D ノイズテクスチャの大きさと、ノイズの周期（格子の数）。Common.hlsli の NOISE_3D_PERIOD と一致させること
+	constexpr unsigned int kNoise3DSize = 128;
+	constexpr int kNoise3DPeriod = 32;
+
+	// improved Perlin の補間曲線 6t^5 - 15t^4 + 10t^3
+	float NoiseFade(float t) {
+		return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
+	}
+
+	// improved Perlin の 12 方向の勾配と (x, y, z) の内積
+	float NoiseGrad(int hash, float x, float y, float z) {
+		const int h = hash & 15;
+		const float u = (h < 8) ? x : y;
+		const float v = (h < 4) ? y : ((h == 12 || h == 14) ? x : z);
+		return ((h & 1) ? -u : u) + ((h & 2) ? -v : v);
+	}
+
+	// period 格子ごとにくり返すグラディエントノイズ（おおむね -1..1）
+	float TileablePerlin(float x, float y, float z, int period, const int (&perm)[256]) {
+		const int xi = static_cast<int>(std::floor(x));
+		const int yi = static_cast<int>(std::floor(y));
+		const int zi = static_cast<int>(std::floor(z));
+		const float xf = x - xi;
+		const float yf = y - yi;
+		const float zf = z - zi;
+
+		auto wrap = [period](int i) { const int r = i % period; return (r < 0) ? r + period : r; };
+		const int x0 = wrap(xi), x1 = wrap(xi + 1);
+		const int y0 = wrap(yi), y1 = wrap(yi + 1);
+		const int z0 = wrap(zi), z1 = wrap(zi + 1);
+		auto hash = [&perm](int a, int b, int c) { return perm[(perm[(perm[a & 255] + b) & 255] + c) & 255]; };
+
+		const float u = NoiseFade(xf);
+		const float v = NoiseFade(yf);
+		const float w = NoiseFade(zf);
+
+		auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+		const float x00 = lerp(NoiseGrad(hash(x0, y0, z0), xf, yf, zf),        NoiseGrad(hash(x1, y0, z0), xf - 1, yf, zf),        u);
+		const float x10 = lerp(NoiseGrad(hash(x0, y1, z0), xf, yf - 1, zf),    NoiseGrad(hash(x1, y1, z0), xf - 1, yf - 1, zf),    u);
+		const float x01 = lerp(NoiseGrad(hash(x0, y0, z1), xf, yf, zf - 1),    NoiseGrad(hash(x1, y0, z1), xf - 1, yf, zf - 1),    u);
+		const float x11 = lerp(NoiseGrad(hash(x0, y1, z1), xf, yf - 1, zf - 1), NoiseGrad(hash(x1, y1, z1), xf - 1, yf - 1, zf - 1), u);
+		return lerp(lerp(x00, x10, v), lerp(x01, x11, v), w);
+	}
+
+	// セルごとの乱数（0..1 を3つ）。Worley の特徴点の位置に使う
+	void CellRandom3(int x, int y, int z, float (&out)[3]) {
+		uint32_t h = static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(y) * 19349663u ^ static_cast<uint32_t>(z) * 83492791u;
+		for (float& o : out) {
+			// PCG の出力関数で混ぜる
+			h = h * 747796405u + 2891336453u;
+			uint32_t word = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+			word = (word >> 22u) ^ word;
+			o = static_cast<float>(word) * (1.0f / 4294967296.0f);
+		}
+	}
+
+	// period セルごとにくり返す Worley（セル）ノイズ。各セルに特徴点を1つ置き、最も近い特徴点までの距離（F1）を
+	// 反転して返す（特徴点の上で 1、セルの境目に近いほど 0 に近い）。距離はセル単位で、1 を超えたら 0
+	float TileableWorley(float x, float y, float z, int period) {
+		const int xi = static_cast<int>(std::floor(x));
+		const int yi = static_cast<int>(std::floor(y));
+		const int zi = static_cast<int>(std::floor(z));
+		auto wrap = [period](int i) { const int r = i % period; return (r < 0) ? r + period : r; };
+
+		float best = 1e9f;
+		for (int dz = -1; dz <= 1; ++dz) {
+			for (int dy = -1; dy <= 1; ++dy) {
+				for (int dx = -1; dx <= 1; ++dx) {
+					const int cx = xi + dx, cy = yi + dy, cz = zi + dz;
+					// 乱数は周期で折り返したセル番号から引く（くり返しの継ぎ目をなくす）。位置は折り返さない
+					float r[3];
+					CellRandom3(wrap(cx), wrap(cy), wrap(cz), r);
+					const float px = cx + r[0] - x;
+					const float py = cy + r[1] - y;
+					const float pz = cz + r[2] - z;
+					best = (std::min)(best, px * px + py * py + pz * pz); // Windows.h の min マクロを避けるため括弧で囲む
+				}
+			}
+		}
+		return 1.0f - (std::min)(std::sqrt(best), 1.0f);
+	}
+}
+
+// タイル可能なノイズの 3D テクスチャ（R16G16_UNORM）
+//   R: グラディエントノイズ（improved Perlin。-1..1 を 0..1 にして保存）
+//   G: Worley（反転した F1。0..1）
+// kNoise3DSize^3 テクセルに kNoise3DPeriod 格子（セル）を入れる（1 格子 = 4 テクセル）。WRAP でサンプルすると継ぎ目なくくり返す
+std::unique_ptr<TEXTURE> RenderManager::CreateNoiseTexture3D(ComPtr<ID3D12Resource>& upload)
+{
+	// 毎回同じ模様になるよう、乱数の種は固定する
+	int perm[256];
+	std::iota(std::begin(perm), std::end(perm), 0);
+	std::mt19937 rng(20261116u);
+	std::shuffle(std::begin(perm), std::end(perm), rng);
+
+	const unsigned int size = kNoise3DSize;
+	std::vector<uint16_t> texels(static_cast<size_t>(size) * size * size * 2); // RG
+	const float toLattice = static_cast<float>(kNoise3DPeriod) / static_cast<float>(size);
+
+	// z の層ごとに複数スレッドで分けて計算する（Worley は1テクセルで27セルを調べるので重い）
+	auto fillSlices = [&](unsigned int firstZ, unsigned int strideZ) {
+		for (unsigned int z = firstZ; z < size; z += strideZ) {
+			for (unsigned int y = 0; y < size; ++y) {
+				for (unsigned int x = 0; x < size; ++x) {
+					// テクセルの中心で求める（シェーダーは uv = 格子座標 / 周期 でサンプルする）
+					const float lx = (x + 0.5f) * toLattice;
+					const float ly = (y + 0.5f) * toLattice;
+					const float lz = (z + 0.5f) * toLattice;
+					const float perlin = std::clamp(TileablePerlin(lx, ly, lz, kNoise3DPeriod, perm) * 0.5f + 0.5f, 0.0f, 1.0f);
+					const float worley = TileableWorley(lx, ly, lz, kNoise3DPeriod);
+					const size_t index = ((static_cast<size_t>(z) * size + y) * size + x) * 2;
+					texels[index + 0] = static_cast<uint16_t>(perlin * 65535.0f + 0.5f);
+					texels[index + 1] = static_cast<uint16_t>(worley * 65535.0f + 0.5f);
+				}
+			}
+		}
+	};
+
+	const unsigned int threadCount = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+	std::vector<std::thread> threads;
+	threads.reserve(threadCount - 1);
+	for (unsigned int t = 1; t < threadCount; ++t) {
+		threads.emplace_back(fillSlices, t, threadCount);
+	}
+	fillSlices(0, threadCount); // このスレッドも1本分を受け持つ
+	for (auto& thread : threads) {
+		thread.join();
+	}
+
+	auto texture = std::make_unique<TEXTURE>();
+
+	auto texProp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+	auto texDesc = CD3DX12_RESOURCE_DESC::Tex3D(DXGI_FORMAT_R16G16_UNORM, size, size, static_cast<UINT16>(size), 1);
+	HRESULT hr = m_Device->CreateCommittedResource(&texProp, D3D12_HEAP_FLAG_NONE, &texDesc,
+		D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture->Resource));
+	Log::ThrowIfFailed(hr, "CreateCommittedResource of the 3D noise texture failed");
+	texture->Resource->SetName(L"NoiseTexture3D");
+
+	// アップロードバッファ（GPUがコピーを消費するまで保持する必要があるため呼び出し側のメンバに保存）
+	UINT64 reqSize = GetRequiredIntermediateSize(texture->Resource.Get(), 0, 1);
+	auto upProp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+	auto upDesc = CD3DX12_RESOURCE_DESC::Buffer(reqSize);
+	hr = m_Device->CreateCommittedResource(&upProp, D3D12_HEAP_FLAG_NONE, &upDesc,
+		D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&upload));
+	Log::ThrowIfFailed(hr, "CreateCommittedResource of the 3D noise texture upload buffer failed");
+
+	D3D12_SUBRESOURCE_DATA sub{};
+	sub.pData = texels.data();
+	sub.RowPitch = static_cast<LONG_PTR>(size) * sizeof(uint16_t) * 2;       // RG
+	sub.SlicePitch = static_cast<LONG_PTR>(size) * size * sizeof(uint16_t) * 2;
+	// UpdateSubresources はここでアップロードバッファへ書き写すので、texels はこの関数を抜けたら捨ててよい
+	UpdateSubresources(m_GraphicsCommandList.Get(), texture->Resource.Get(), upload.Get(), 0, 0, 1, &sub);
+
+	auto trans = CD3DX12_RESOURCE_BARRIER::Transition(
+		texture->Resource.Get(),
+		D3D12_RESOURCE_STATE_COPY_DEST,
+		D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	m_GraphicsCommandList->ResourceBarrier(1, &trans);
+
+	// CreateShaderResourceView は Texture2D 用なので、3D の SRV はここで作る
+	texture->SRVIndex = m_SRVAllocator.Allocate();
+	D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+	srvDesc.Format = DXGI_FORMAT_R16G16_UNORM;
+	srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+	srvDesc.Texture3D.MipLevels = 1;
+	m_Device->CreateShaderResourceView(texture->Resource.Get(), &srvDesc, m_SRVAllocator.GetCPUHandle(texture->SRVIndex));
+
+	return texture;
+}
+
 // フォールバックテクスチャ＆既定ブロックを遅延生成（コマンドリスト記録中に呼ぶ）
 void RenderManager::EnsureMaterialTextureSetup()
 {
@@ -1716,6 +1950,9 @@ void RenderManager::EnsureMaterialTextureSetup()
 	// 黒（環境マップがないときに環境光を足さない）
 	const uint8_t black[4] = { 0, 0, 0, 255 };
 	m_BlackTexture = CreateSolidTexture(black, m_BlackUpload);
+
+	// 3D ノイズ（t8）
+	m_NoiseTexture3D = CreateNoiseTexture3D(m_NoiseUpload);
 
 	// 既定ブロックを確保（全スロット=白）
 	m_DefaultMaterialBlock = AllocateMaterialTextureBlock();
@@ -1976,45 +2213,46 @@ bool RenderManager::SetPipelineState(ID3D12PipelineState* pipeline)
 	return true;
 }
 
-std::string RenderManager::MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry)
+std::string RenderManager::MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode)
 {
-	return shaderFile + "|" + std::to_string(static_cast<int>(passType)) + "|" + vsEntry + "|" + psEntry;
+	// 先頭は "shaderFile|" のまま（ReloadPipeline が前方一致で同じファイルの PSO を全部捨てる）
+	return shaderFile + "|" + std::to_string(static_cast<int>(passType)) + "|" + vsEntry + "|" + psEntry + "|" + std::to_string(static_cast<int>(cullMode));
 }
 
-ComPtr<ID3D12PipelineState> RenderManager::CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry)
+ComPtr<ID3D12PipelineState> RenderManager::CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode)
 {
 	// G-Buffer へ書くパスだけMRT4枚（Color/Normal/Material/Emission）、それ以外は1枚
 	if (passType == RenderPassType::DeferredOpaque) {
-		return CreatePipeline(shaderFile.c_str(), RenderTargetManager::GBUFFER_FORMATS, RenderTargetManager::GBUFFER_COUNT, passType, vsEntry, psEntry);
+		return CreatePipeline(shaderFile.c_str(), RenderTargetManager::GBUFFER_FORMATS, RenderTargetManager::GBUFFER_COUNT, passType, vsEntry, psEntry, cullMode);
 	}
 
 	DXGI_FORMAT RTVFormats[] = { DXGI_FORMAT_R16G16B16A16_FLOAT };
-	return CreatePipeline(shaderFile.c_str(), RTVFormats, _countof(RTVFormats), passType, vsEntry, psEntry);
+	return CreatePipeline(shaderFile.c_str(), RTVFormats, _countof(RTVFormats), passType, vsEntry, psEntry, cullMode);
 }
 
-ID3D12PipelineState* RenderManager::GetOrCreatePipeline(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry)
+ID3D12PipelineState* RenderManager::GetOrCreatePipeline(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode)
 {
-	std::string key = MakePipelineKey(shaderFile, passType, vsEntry, psEntry);
+	std::string key = MakePipelineKey(shaderFile, passType, vsEntry, psEntry, cullMode);
 	auto it = m_PipelineCache.find(key);
 	if (it != m_PipelineCache.end()) {
 		return it->second.Get();
 	}
 
 	// 失敗(nullptr)もキャッシュして、毎フレームのコンパイルエラー連発を防ぐ
-	ComPtr<ID3D12PipelineState> pipeline = CreatePipelineForPass(shaderFile, passType, vsEntry, psEntry);
+	ComPtr<ID3D12PipelineState> pipeline = CreatePipelineForPass(shaderFile, passType, vsEntry, psEntry, cullMode);
 	m_PipelineCache[key] = pipeline;
 	return pipeline.Get();
 }
 
-bool RenderManager::ReloadPipeline(const std::string& shaderFile, RenderPassType passType)
+bool RenderManager::ReloadPipeline(const std::string& shaderFile, RenderPassType passType, CullMode cullMode)
 {
 	// 失敗したときは既存PSOを残す（直すまで前の見た目で描き続ける）
-	ComPtr<ID3D12PipelineState> pipeline = CreatePipelineForPass(shaderFile, passType, "vtx", "pix");
+	ComPtr<ID3D12PipelineState> pipeline = CreatePipelineForPass(shaderFile, passType, "vtx", "pix", cullMode);
 	if (!pipeline) {
 		return false;
 	}
 
-	// 同じファイルの他のパス種別も古いので捨てる。次の要求時に作り直される
+	// 同じファイルの他のパス種別・CullMode も古いので捨てる。次の要求時に作り直される
 	const std::string prefix = shaderFile + "|";
 	for (auto it = m_PipelineCache.begin(); it != m_PipelineCache.end();) {
 		if (it->first.compare(0, prefix.size(), prefix) == 0) {
@@ -2028,7 +2266,7 @@ bool RenderManager::ReloadPipeline(const std::string& shaderFile, RenderPassType
 		}
 	}
 
-	m_PipelineCache[MakePipelineKey(shaderFile, passType, "vtx", "pix")] = pipeline;
+	m_PipelineCache[MakePipelineKey(shaderFile, passType, "vtx", "pix", cullMode)] = pipeline;
 	return true;
 }
 

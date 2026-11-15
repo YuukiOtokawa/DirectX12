@@ -71,6 +71,17 @@ namespace EngineCore::Render {
 			XMFLOAT4X4 World;
 		};
 
+		// フレーム単位の値（b4）。RenderManager::DrawGeometryBegin で書き込む。Common.hlsli の FrameConstantBuffer と一致させること
+		struct FRAME_CONSTANT
+		{
+			float			Time;          // 起動からの経過秒数
+			float			DeltaTime;     // 前フレームからの経過秒数
+			unsigned int	FrameIndex;    // Tick した回数（下位32bit）
+			float			Padding;
+			float			ScreenSize[2];    // G-Buffer・深度の大きさ（1920x1080）
+			float			InvScreenSize[2];
+		};
+
 		// ディスクリプタを確保する前に破棄されたときに、使用中の番号を解放しないための値
 		inline constexpr unsigned int INVALID_DESCRIPTOR_INDEX = 0xFFFFFFFF;
 
@@ -120,6 +131,7 @@ namespace EngineCore::Render {
 	using Types::ENV_CONSTANT;
 	using Types::CAMERA_CONSTANT;
 	using Types::OBJECT_CONSTANT;
+	using Types::FRAME_CONSTANT;
 	using Types::TEXTURE;
 	using Types::RENDER_TARGET;
 	using Types::VERTEX_BUFFER;
@@ -195,6 +207,8 @@ namespace EngineCore::Render {
 		std::unique_ptr<TEXTURE>	m_BlackTexture;          // 環境マップなし用の1x1黒
 		ComPtr<ID3D12Resource>		m_WhiteUpload;           // ↑のアップロード用（GPU消費まで保持）
 		ComPtr<ID3D12Resource>		m_BlackUpload;
+		std::unique_ptr<TEXTURE>	m_NoiseTexture3D;        // タイル可能な 3D ノイズ（t8、R: Perlin, G: Worley）。ボリューム雲などで使う
+		ComPtr<ID3D12Resource>		m_NoiseUpload;           // ↑のアップロード用（GPU消費まで保持）
 		std::list<unsigned int>		m_MaterialBlockPool;     // 空きブロック先頭indexのリスト
 		unsigned int				m_DefaultMaterialBlock = 0; // ステップ1検証用の既定ブロック
 		bool						m_MaterialTexInitialized = false;
@@ -202,6 +216,8 @@ namespace EngineCore::Render {
 		bool						m_IsShadowPass = false;
 		void Init(HWND hWnd);
 		std::unique_ptr<TEXTURE> CreateSolidTexture(const uint8_t (&pixel)[4], ComPtr<ID3D12Resource>& upload);
+		// タイル可能なグラディエントノイズの 3D テクスチャを CPU で作ってアップロードする（コマンドリスト記録中に呼ぶ）
+		std::unique_ptr<TEXTURE> CreateNoiseTexture3D(ComPtr<ID3D12Resource>& upload);
 
 	public:
 
@@ -289,7 +305,10 @@ namespace EngineCore::Render {
 			ENV,
 			CAMERA,
 			OBJECT,
-			SUBSET
+			SUBSET,
+			// b4。ルートパラメータの末尾（SRV 4..11、マテリアルテクスチャ 12 の次）。
+			// TEXTURE_TYPE は SUBSET + 1 からの連番をルートパラメータ番号に使うので、値を明示して末尾に置く
+			FRAME = 13,
 		};
 		// 定数の大きさが不正（0 または 512 超）なら false を返し、何もしない
 		bool SetConstant(CONSTANT_TYPE Type, const void* Constant, unsigned int Size);
@@ -306,6 +325,8 @@ namespace EngineCore::Render {
 			ENVIRONMENT,
 			SHADOW,
 			SCENE_COLOR,
+			// t8: タイル可能な 3D ノイズ（Common.hlsli の TextureNoise3D）。ルートパラメータの末尾（CONSTANT_TYPE::FRAME の次）
+			NOISE_3D = 14,
 		};
 		std::unique_ptr<TEXTURE> LoadTexture(const char* FileName);
 		void SetTexture(TEXTURE_TYPE Type, const TEXTURE* Texture);
@@ -325,10 +346,10 @@ namespace EngineCore::Render {
 		bool SetPipelineState(const char* PiplineName);
 		bool SetPipelineState(ID3D12PipelineState* pipeline);
 		// キャッシュから引き、無ければ生成する。コンパイル失敗時は nullptr（失敗もキャッシュされる）
-		ID3D12PipelineState* GetOrCreatePipeline(const std::string& shaderFile, RenderPassType passType, const char* vsEntry = "vtx", const char* psEntry = "pix");
+		ID3D12PipelineState* GetOrCreatePipeline(const std::string& shaderFile, RenderPassType passType, const char* vsEntry = "vtx", const char* psEntry = "pix", CullMode cullMode = CullMode::Back);
 		// 再コンパイルし、成功したときだけ同じシェーダーファイルの既存PSOを全て差し替える
-		bool ReloadPipeline(const std::string& shaderFile, RenderPassType passType);
-		ComPtr<ID3D12PipelineState> CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType = RenderPassType::DeferredOpaque, const char* vsEntry = "vtx", const char* psEntry = "pix");
+		bool ReloadPipeline(const std::string& shaderFile, RenderPassType passType, CullMode cullMode = CullMode::Back);
+		ComPtr<ID3D12PipelineState> CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType = RenderPassType::DeferredOpaque, const char* vsEntry = "vtx", const char* psEntry = "pix", CullMode cullMode = CullMode::Back);
 		void ResolveDeferredLighting();
 		[[deprecated("Use BeginForwardOpaquePass or BeginForwardTransparentPass instead")]]void BeginForwardPass(); // TODO : Delete
         void BeginForwardOpaquePass();
@@ -410,9 +431,9 @@ namespace EngineCore::Render {
 		};
 		std::vector<ActivePostProcessPass> m_ActivePostProcessPasses;
 
-		static std::string MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry);
+		static std::string MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode);
 		// パス種別からRTV構成を決めてPSOを作る（キャッシュには触らない）
-		ComPtr<ID3D12PipelineState> CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry);
+		ComPtr<ID3D12PipelineState> CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode);
 
 		BloomSettings m_BloomSettings;
 	};

@@ -15,6 +15,13 @@ namespace EngineCore::Render {
         PostProcess          // Post-process pass (depth test/write off, blend off)
     };
 
+    // ラスタライザのカリング。PSO の設定なので、シェーダー×パス種別×CullMode ごとに PSO が作られる
+    enum class CullMode {
+        None,   // 両面を描く
+        Front,  // 表面を捨てて裏面だけ描く（ボリュームの中にカメラが入る場合など）
+        Back    // 裏面を捨てる（既定）
+    };
+
     namespace Types {
         struct TEXTURE;
     }
@@ -37,6 +44,7 @@ namespace EngineCore::Render {
         std::string m_ShaderName;
         std::string m_ShaderFilePath;
         RenderPassType m_RenderPassType;
+        CullMode m_CullMode = CullMode::Back;
 
         // 互換用メンバ（同期される）
         Vector4     m_BaseColor;
@@ -87,6 +95,10 @@ namespace EngineCore::Render {
         // 新規追加 API
         RenderPassType GetRenderPassType() const { return m_RenderPassType; }
         void SetRenderPassType(RenderPassType type) { m_RenderPassType = type; }
+
+        // PSO は描画時に引き直されるので、変えるだけでよい
+        CullMode GetCullMode() const { return m_CullMode; }
+        void SetCullMode(CullMode mode) { m_CullMode = mode; }
 
         void SetShader(const std::string& shaderName);
         const std::string& GetShaderName() const { return m_ShaderName; }

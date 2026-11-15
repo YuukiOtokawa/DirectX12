@@ -29,7 +29,7 @@ static void RecompileShader(EngineCore::Render::Material& material, EngineCore::
 		}
 	}
 
-	if (!renderManager.ReloadPipeline(target, material.GetRenderPassType())) {
+	if (!renderManager.ReloadPipeline(target, material.GetRenderPassType(), material.GetCullMode())) {
 		return;
 	}
 	if (shaderFile.empty()) {
@@ -68,6 +68,16 @@ static void DrawMeshRenderer(EngineCore::General::Component& component) {
 		material.SetRenderPassType(static_cast<EngineCore::Render::RenderPassType>(currentPassType));
 	}
 
+	// --- Cull Mode Picker ---
+	ImGui::Text("Cull Mode");
+	ImGui::SameLine();
+	int currentCullMode = static_cast<int>(material.GetCullMode());
+	const char* cullModeNames[] = { "None", "Front", "Back" }; // CullMode の並び順と一致させる
+	if (ImGui::Combo("##CullMode", &currentCullMode, cullModeNames, _countof(cullModeNames))) {
+		// PSOは描画時にシェーダー×パス種別×CullModeで引き直されるので、ここでは値を変えるだけ
+		material.SetCullMode(static_cast<EngineCore::Render::CullMode>(currentCullMode));
+	}
+
 	// --- Shader Picker ---
 	ImGui::Text("Shader (HLSL)");
 	ImGui::SameLine();
@@ -76,7 +86,7 @@ static void DrawMeshRenderer(EngineCore::General::Component& component) {
 		std::string path = OpenFileDialog(shaderFilter, _countof(shaderFilter));
 		// 同じファイルを選び直したときも再コンパイルされる（ホットリロード）
 		if (!path.empty() && renderManager &&
-			renderManager->ReloadPipeline(path, material.GetRenderPassType())) {
+			renderManager->ReloadPipeline(path, material.GetRenderPassType(), material.GetCullMode())) {
 			material.SetShaderFile(path);
 		}
 	}

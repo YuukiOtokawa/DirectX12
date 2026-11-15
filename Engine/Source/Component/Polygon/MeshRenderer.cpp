@@ -63,11 +63,11 @@ void MeshRenderer::DrawMesh(const DirectX::XMMATRIX& world, bool bindMaterial) {
     if (renderManager->IsShadowPass()) {
         if (!renderManager->SetPipelineState("Shadow")) return; // シェーダーの失敗中は影を描かない
     } else {
-		// シェーダーファイル×パス種別でPSOを引く（初回のみコンパイル）。未設定なら Geometry
+		// シェーダーファイル×パス種別×CullModeでPSOを引く（初回のみコンパイル）。未設定なら Geometry
 		const std::string& shaderFile = m_Material.GetShaderFilePath();
 		ID3D12PipelineState* pipeline = renderManager->GetOrCreatePipeline(
 			shaderFile.empty() ? EngineCore::ResourcePath::Shader("Geometry.hlsl") : shaderFile,
-			m_Material.GetRenderPassType());
+			m_Material.GetRenderPassType(), "vtx", "pix", m_Material.GetCullMode());
 		if (!pipeline) return; // コンパイル失敗中は描かない
 		renderManager->SetPipelineState(pipeline);
 	}
