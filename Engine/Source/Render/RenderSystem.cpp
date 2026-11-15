@@ -84,6 +84,11 @@ namespace EngineCore::RenderSystem {
 			component->Draw();
 		}
 
+		if (renderManager && !renderManager->IsShadowPass()) {
+			// Return depth to DEPTH_WRITE (must pair with BeginForwardTransparentPass)
+			renderManager->EndForwardTransparentPass();
+		}
+
 		// 7. Apply Post-Process to the fully composited image (deferred + forward)
 		if (renderManager && !renderManager->IsShadowPass()) {
 			renderManager->ApplyBloom();

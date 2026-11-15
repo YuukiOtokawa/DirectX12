@@ -1177,24 +1177,32 @@ void EngineCore::Render::RenderManager::BeginForwardOpaquePass() {
 }
 
 void EngineCore::Render::RenderManager::BeginForwardTransparentPass() {
-    RENDER_TARGET* lightedColorBuffer = m_RenderTargetManager.GetLightedColorBuffer();
-
-
-
-
+    // EndForwardTransparentPass と同じ条件にする（深度の遷移の行き帰りをそろえる）
     if (m_RenderTargetManager.GetCurrentTarget() ==
         RENDER_TARGET_TYPE::BACK_BUFFER) {
         return;
     }
 
+    RENDER_TARGET *lightedColorBuffer =
+        m_RenderTargetManager.GetLightedColorBuffer();
+    RENDER_TARGET *depthTexture = m_RenderTargetManager.GetDepthTexture();
 
-    D3D12_CPU_DESCRIPTOR_HANDLE depthBufferHandle =
-        m_RenderTargetManager.GetDepthBufferHandle();
+    // 深度: DEPTH_WRITE -> DEPTH_READ | PIXEL_SHADER_RESOURCE
+    // 深度テストをしながら、半透明シェーダーから TextureDepth (t2) として読めるようにする。
+    // LightedColorBuffer は RENDER_TARGET のまま（遷移しない）
+    {
+        auto trans = CD3DX12_RESOURCE_BARRIER::Transition(
+            depthTexture->Resource.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            D3D12_RESOURCE_STATE_DEPTH_READ |
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        m_GraphicsCommandList->ResourceBarrier(1, &trans);
+    }
 
-    // Set m_LightedColorBuffer RTV and preserve existing 1920x1080 depth buffer
-    // (DSV)
+    // 読み取り専用DSVでバインドする（半透明のPSOは DepthWriteMask = ZERO なので書き込みは起きない）
+    D3D12_CPU_DESCRIPTOR_HANDLE readOnlyDepthHandle =
+        m_RenderTargetManager.GetReadOnlyDepthBufferHandle();
     m_GraphicsCommandList->OMSetRenderTargets(1, &lightedColorBuffer->RTVHandle,
-                                              TRUE, &depthBufferHandle);
+                                              TRUE, &readOnlyDepthHandle);
 
     // Set G-Buffer pass viewports and scissors to fixed 1920x1080 size
     D3D12_VIEWPORT gbufferViewport{};
@@ -1214,6 +1222,25 @@ void EngineCore::Render::RenderManager::BeginForwardTransparentPass() {
     m_GraphicsCommandList->RSSetViewports(1, &gbufferViewport);
     m_GraphicsCommandList->RSSetScissorRects(1, &gbufferScissor);
 
+    // 深度は G-Buffer と同じ 1920x1080 なので、シェーダーでは
+    // TextureDepth.Load(int3(input.Position.xy, 0)) でその画素の深度を読める
+    SetTexture(RenderManager::TEXTURE_TYPE::DEPTH, depthTexture);
+}
+
+void EngineCore::Render::RenderManager::EndForwardTransparentPass() {
+    // BeginForwardTransparentPass と同じ条件にする
+    if (m_RenderTargetManager.GetCurrentTarget() ==
+        RENDER_TARGET_TYPE::BACK_BUFFER) {
+        return;
+    }
+
+    // 深度を DEPTH_WRITE に戻す（次のフレームの G-Buffer パスが DSV として使う）
+    auto trans = CD3DX12_RESOURCE_BARRIER::Transition(
+        m_RenderTargetManager.GetDepthTexture()->Resource.Get(),
+        D3D12_RESOURCE_STATE_DEPTH_READ |
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    m_GraphicsCommandList->ResourceBarrier(1, &trans);
 }
 
 void RenderManager::FrameEnd() {

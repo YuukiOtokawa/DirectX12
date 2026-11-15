@@ -46,6 +46,8 @@ namespace EngineCore::Render {
 		ID3D12Resource* GetBackBufferResource(unsigned int index) const { return m_BackBuffer[index].Get(); }
 		D3D12_CPU_DESCRIPTOR_HANDLE GetBackBufferHandle(unsigned int index) const { return m_BackBufferHandle[index]; }
 		D3D12_CPU_DESCRIPTOR_HANDLE GetDepthBufferHandle() const { return m_DepthBufferHandle; }
+		// メイン深度の読み取り専用DSV（半透明パス用。深度は DEPTH_READ | PIXEL_SHADER_RESOURCE 状態で使う）
+		D3D12_CPU_DESCRIPTOR_HANDLE GetReadOnlyDepthBufferHandle() const { return m_ReadOnlyDepthBufferHandle; }
 		D3D12_CPU_DESCRIPTOR_HANDLE GetShadowDepthBufferHandle() const { return m_ShadowDepthBufferHandle; }
 		const D3D12_VIEWPORT& GetViewport() const { return m_Viewport; }
 		const D3D12_RECT& GetScissorRect() const { return m_ScissorRect; }
@@ -95,6 +97,7 @@ namespace EngineCore::Render {
 		ComPtr<ID3D12Resource>				m_DepthBuffer;
 		ComPtr<ID3D12DescriptorHeap>		m_DepthBufferDescriptorHeap;
 		D3D12_CPU_DESCRIPTOR_HANDLE			m_DepthBufferHandle;
+		D3D12_CPU_DESCRIPTOR_HANDLE			m_ReadOnlyDepthBufferHandle{};
 
 		// シャドウアトラス専用の深度バッファ（2048x2048、リサイズ対象外）
 		ComPtr<ID3D12Resource>				m_ShadowDepthBuffer;

@@ -47,10 +47,10 @@ namespace EngineCore::Render {
 		m_BackBuffer[0]->SetName(L"RenderTarget");
 		m_BackBuffer[1]->SetName(L"RenderTarget");
 
-		// DepthBufferDescriptorHeap（0: メイン深度, 1: シャドウアトラス深度）
+		// DepthBufferDescriptorHeap（0: メイン深度, 1: シャドウアトラス深度, 2: メイン深度の読み取り専用）
 		{
 			D3D12_DESCRIPTOR_HEAP_DESC descriptorHeapDesc{};
-			descriptorHeapDesc.NumDescriptors = 2;
+			descriptorHeapDesc.NumDescriptors = 3;
 			descriptorHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
 			descriptorHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
 			descriptorHeapDesc.NodeMask = 0;
@@ -191,6 +191,20 @@ namespace EngineCore::Render {
 		m_DepthBufferHandle = m_DepthBufferDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
 		CreateDepthResource(device, width, height, m_DepthBuffer, m_DepthBufferHandle);
 		m_DepthBuffer->SetName(L"DepthBuffer");
+
+		// ヒープ2番: 同じ深度の読み取り専用DSV
+		// 半透明パスで、深度テストをしながら同じ深度をSRVとしても読むために使う（状態は DEPTH_READ | PIXEL_SHADER_RESOURCE）
+		// 深度を作り直すとき（初期化・スワップチェーンのリサイズ）は必ずここを通るので、一緒に作り直される
+		unsigned int increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+		m_ReadOnlyDepthBufferHandle = m_DepthBufferDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
+		m_ReadOnlyDepthBufferHandle.ptr += increment * 2;
+
+		D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+		dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+		dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+		dsvDesc.Texture2D.MipSlice = 0;
+		dsvDesc.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH; // D32_FLOAT はステンシルがないので READ_ONLY_STENCIL は不要
+		device->CreateDepthStencilView(m_DepthBuffer.Get(), &dsvDesc, m_ReadOnlyDepthBufferHandle);
 	}
 
 	void RenderTargetManager::CreateDepthTexture(ID3D12Device* device, DescriptorAllocator& srvAllocator)

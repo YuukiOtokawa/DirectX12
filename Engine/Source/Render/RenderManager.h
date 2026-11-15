@@ -333,6 +333,7 @@ namespace EngineCore::Render {
 		[[deprecated("Use BeginForwardOpaquePass or BeginForwardTransparentPass instead")]]void BeginForwardPass(); // TODO : Delete
         void BeginForwardOpaquePass();
         void BeginForwardTransparentPass();
+        void EndForwardTransparentPass();
 		void ApplyPostProcess();
 		void ApplyBloom();
 
