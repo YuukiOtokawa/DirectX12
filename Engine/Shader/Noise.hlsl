@@ -102,7 +102,7 @@ float perlinNoise3(in float3 vec) {
     float3 ivec = floor(vec);
     float3 fvec = frac(vec);
     
-    float a = dot(random33(ivec + float3(0.0, 0.0, 1.0)) * 2.0 - 1.0, fvec - float3(0.0, 0.0, 0.0));
+    float a = dot(random33(ivec + float3(0.0, 0.0, 0.0)) * 2.0 - 1.0, fvec - float3(0.0, 0.0, 0.0));
     float b = dot(random33(ivec + float3(1.0, 0.0, 0.0)) * 2.0 - 1.0, fvec - float3(1.0, 0.0, 0.0));
     float c = dot(random33(ivec + float3(0.0, 1.0, 0.0)) * 2.0 - 1.0, fvec - float3(0.0, 1.0, 0.0));
     float d = dot(random33(ivec + float3(1.0, 1.0, 0.0)) * 2.0 - 1.0, fvec - float3(1.0, 1.0, 0.0));
@@ -115,7 +115,7 @@ float perlinNoise3(in float3 vec) {
     fvec = smoothstep(0.0, 1.0, fvec);
     
     float v1 = lerp(lerp(a, b, fvec.x), lerp(c, d, fvec.x), fvec.y);
-    float v2 = lerp(lerp(f, g, fvec.x), lerp(g, h, fvec.x), fvec.y);
+    float v2 = lerp(lerp(e, f, fvec.x), lerp(g, h, fvec.x), fvec.y);
     
     return lerp(v1, v2, fvec.z);
 
