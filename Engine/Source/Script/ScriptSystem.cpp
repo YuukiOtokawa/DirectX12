@@ -422,17 +422,18 @@ namespace EngineCore::Script {
 
 		// 1つのファイルを実行し、戻り値をクラス className として登録する。エラーならログに出して false
 		// reload が true なら、登録済みのクラスの中身を入れ替える（Asteroid.reloadClass）。型が変わったプロパティの名前を typeChanged に入れる
-		// chunkName はエラー文に出る名前（"Rotator.lua:12: ..." の "Rotator.lua"）
+		// chunkName はエラー文に出る名前（"Rotator.lua:12: ..." の "Rotator.lua"）。バイトコードではコンパイル時の名前が使われる
+		// mode は luaL_loadbufferx のモード。"t" はテキストだけ、"b" はバイトコードだけ
+		// 壊れた・細工されたバイトコードは VM を落とせるので、"b" は exe に埋め込んだパック（LoadPack）にだけ使う
 		bool LoadClass(const std::string& chunkName, const std::string& className, const std::string& source,
-			bool reload, std::vector<std::string>* typeChanged) {
+			const char* mode, bool reload, std::vector<std::string>* typeChanged) {
 			lua_State* L = State();
 			const int base = lua_gettop(L);
 
 			SetLoading(true);
 			lua_pushcfunction(L, MessageHandler);
 			const std::string name = "@" + chunkName;
-			// "t": テキストだけを受け付ける（バイトコードは壊れた内容で VM を落とせるため）
-			int status = luaL_loadbufferx(L, source.data(), source.size(), name.c_str(), "t");
+			int status = luaL_loadbufferx(L, source.data(), source.size(), name.c_str(), mode);
 			if (status == LUA_OK) {
 				CallScope scope;
 				status = lua_pcall(L, 0, 1, base + 1);
@@ -500,48 +501,37 @@ namespace EngineCore::Script {
 			}
 		}
 
-		// 1つのファイルを（再）読み込みする。ファイルの更新時刻は呼び出し側が file に入れておく
-		void LoadFile(const fs::path& root, const fs::path& path, ScriptFile& file) {
-			std::error_code relativeError;
-			const fs::path relative = fs::relative(path, root, relativeError);
-			const std::string chunkName = ToUtf8(relativeError ? path : relative);
+		// 名前の検査をしてから読み込み、クラスを登録する（ファイルからとパックからで共通）
+		// owner はクラスを定義している場所（ファイルのパス。パックならパック内の相対パス）。読み込めたら true
+		bool LoadSource(const fs::path& owner, const std::string& chunkName, const std::string& source, const char* mode) {
 			// クラス名はファイル名（拡張子なし）
-			const std::string className = ToUtf8(path.stem());
+			const std::string className = ToUtf8(owner.stem());
 
 			// 同じクラス名を別のファイルが定義している
-			const auto owner = classOwners.find(className);
-			if (owner != classOwners.end() && owner->second != path) {
-				LogError(chunkName + ": class '" + className + "' is already defined by " + ToUtf8(owner->second.filename()) + " (skipped)");
-				return;
+			const auto existing = classOwners.find(className);
+			if (existing != classOwners.end() && existing->second != owner) {
+				LogError(chunkName + ": class '" + className + "' is already defined by " + ToUtf8(existing->second.filename()) + " (skipped)");
+				return false;
 			}
 			// C++ のコンポーネントと同じ名前（自分が登録したクラス・消えたクラスの名前は除く）
 			const bool knownClass = classNames.count(className) != 0 || missingClasses.count(className) != 0;
 			if (!knownClass && Manager::ComponentFactory::GetInstance()->IsRegistered(className)) {
 				LogError(chunkName + ": '" + className + "' is the name of a C++ component (skipped; rename the file)");
-				return;
-			}
-
-			std::string source;
-			if (!ReadFile(path, source)) {
-				// エディタが書き込み中などで読めないときは、次の確認でもう一度読む
-				file.lastWrite = {};
-				LogError("Failed to read " + chunkName);
-				return;
+				return false;
 			}
 
 			const auto start = Clock::now();
 			std::vector<std::string> typeChanged;
-			if (!LoadClass(chunkName, className, source, knownClass, &typeChanged)) {
+			if (!LoadClass(chunkName, className, source, mode, knownClass, &typeChanged)) {
 				if (classNames.count(className) != 0) {
 					EngineCore::Log::Write(EngineCore::Log::Level::Warning,
 						"[Lua] " + chunkName + " has errors; " + className + " keeps running the previous version");
 				}
-				return;
+				return false;
 			}
 			const double milliseconds = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 
-			file.className = className;
-			classOwners[className] = path;
+			classOwners[className] = owner;
 			classNames.insert(className);
 			const bool wasMissing = missingClasses.erase(className) != 0;
 			RegisterFactory(className);
@@ -549,7 +539,7 @@ namespace EngineCore::Script {
 			if (!knownClass) {
 				EngineCore::Log::Write(EngineCore::Log::Level::Info,
 					"[Lua] Loaded class " + className + " from " + chunkName + " (" + std::to_string(milliseconds) + " ms)");
-				return;
+				return true;
 			}
 
 			// ホットリロード: 停止・Missing を解除して OnReload を呼ぶ（Awake / Start は呼び直さない）
@@ -570,6 +560,72 @@ namespace EngineCore::Script {
 			for (const InstanceHandle handle : handles) {
 				CallMethod(handle, "OnReload", nullptr);
 			}
+			return true;
+		}
+
+		// 1つのファイルを（再）読み込みする。ファイルの更新時刻は呼び出し側が file に入れておく
+		void LoadFile(const fs::path& root, const fs::path& path, ScriptFile& file) {
+			std::error_code relativeError;
+			const fs::path relative = fs::relative(path, root, relativeError);
+			const std::string chunkName = ToUtf8(relativeError ? path : relative);
+
+			std::string source;
+			if (!ReadFile(path, source)) {
+				// エディタが書き込み中などで読めないときは、次の確認でもう一度読む
+				file.lastWrite = {};
+				LogError("Failed to read " + chunkName);
+				return;
+			}
+			// ファイルからはテキストだけを読む
+			if (LoadSource(path, chunkName, source, "t")) {
+				file.className = ToUtf8(path.stem());
+			}
+		}
+
+		// ScriptCompiler が作ったパック（exe に埋め込んだもの）を読む。形式は Tools/ScriptCompiler/Main.cpp の説明
+		void LoadPack(const void* data, std::size_t size) {
+			const auto* bytes = static_cast<const unsigned char*>(data);
+			std::size_t offset = 0;
+			auto readUInt32 = [&](std::uint32_t& value) {
+				if (size - offset < 4) return false;
+				value = static_cast<std::uint32_t>(bytes[offset]) | (static_cast<std::uint32_t>(bytes[offset + 1]) << 8) |
+					(static_cast<std::uint32_t>(bytes[offset + 2]) << 16) | (static_cast<std::uint32_t>(bytes[offset + 3]) << 24);
+				offset += 4;
+				return true;
+			};
+			auto readBytes = [&](std::uint32_t length, std::string& out) {
+				if (size - offset < length) return false;
+				out.assign(reinterpret_cast<const char*>(bytes + offset), length);
+				offset += length;
+				return true;
+			};
+
+			std::string magic;
+			std::uint32_t version = 0;
+			std::uint32_t count = 0;
+			if (!data || !readBytes(4, magic) || magic != "ASCR" || !readUInt32(version) || !readUInt32(count)) {
+				LogError("The embedded script pack is broken (bad header)");
+				return;
+			}
+			if (version != 1) {
+				LogError("The embedded script pack has an unsupported version " + std::to_string(version));
+				return;
+			}
+
+			for (std::uint32_t i = 0; i < count; ++i) {
+				std::uint32_t nameLength = 0;
+				std::uint32_t codeLength = 0;
+				std::string name;
+				std::string bytecode;
+				if (!readUInt32(nameLength) || !readBytes(nameLength, name) || !readUInt32(codeLength) || !readBytes(codeLength, bytecode)) {
+					LogError("The embedded script pack is broken (entry " + std::to_string(i) + ")");
+					return;
+				}
+				const fs::path owner(std::u8string(reinterpret_cast<const char8_t*>(name.data()), name.size()));
+				LoadSource(owner, name, bytecode, "b");
+			}
+			EngineCore::Log::Write(EngineCore::Log::Level::Info,
+				"[Lua] Loaded " + std::to_string(classNames.size()) + " class(es) from the embedded script pack");
 		}
 
 		// スクリプトのフォルダを調べ、増えた・変わったファイルを読み込み、消えたファイルのクラスを Missing にする
@@ -695,6 +751,10 @@ namespace EngineCore::Script {
 	void ScriptSystem::LoadScripts() {
 		m_Impl->Scan();
 		m_Impl->nextPoll = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(HotReloadIntervalSeconds));
+	}
+
+	void ScriptSystem::LoadScriptsFromPack(const void* data, std::size_t size) {
+		m_Impl->LoadPack(data, size);
 	}
 
 	void ScriptSystem::SetHotReloadEnabled(bool enabled) {

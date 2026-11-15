@@ -58,6 +58,10 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
+    <!-- Resource\Player.rc が AsteroidCompileScripts の作った $(IntDir)Scripts.pak を見つけられるようにする（末尾の . は、引用符の直前の \ を避けるため） -->
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(IntDir).;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="GameApp.cpp" />
@@ -65,6 +69,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="GameApp.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Resource\Player.rc" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Engine\Core.vcxproj">
@@ -81,13 +88,32 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
+    <ProjectReference Include="..\Tools\ScriptCompiler\ScriptCompiler.vcxproj">
+      <Project>{7a21953d-ea97-4c09-96a5-d6cc09622584}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!--
+    スクリプトを Lua のバイトコードにして1つのパック（$(IntDir)Scripts.pak）にまとめる。Resource\Player.rc がそれを exe に埋め込む
+    （仕様書「スクリプト機能」Phase 5。配布フォルダに .lua は置かない）
+      構文エラー・クラス名の重複があると ScriptCompiler が失敗し、ビルドも失敗する
+      Release は strip オプション で行番号などのデバッグ情報を消す。Debug は残す（エラーログに行番号が出る。決定事項 #12）
+      毎回実行する（ファイルを消しただけでも反映するため）。内容が前回と同じならパックを書き換えないので、exe は再リンクされない
+  -->
+  <Target Name="AsteroidCompileScripts" BeforeTargets="ResourceCompile">
+    <PropertyGroup>
+      <ScriptCompilerOptions Condition="'$(Configuration)'=='Release'">--strip</ScriptCompilerOptions>
+    </PropertyGroup>
+    <Exec Command="&quot;$(OutDir)ScriptCompiler.exe&quot; &quot;$(AsteroidRoot)Assets\Scripts&quot; &quot;$(IntDir)Scripts.pak&quot; $(ScriptCompilerOptions)" />
+  </Target>
   <!--
     配布フォルダ（Build\x64\<構成>\Player\）を作る。
       AsteroidPlayer.exe と EngineCore.dll をコピーする（assimp の DLL は製品に不要なのでコピーしない）
       Resource\Shader : ShaderCompiler.exe が Engine\Shader の .hlsl から .cso と .shadermeta を作る（.hlsl は置かない）
-      Resource\Asset  : AssetImporter.exe が Assets のモデルを .meshbin に変換し、テクスチャなどをコピーする
+      Resource\Asset  : AssetImporter.exe が Assets のモデルを .meshbin に変換し、テクスチャなどをコピーする（Assets\Scripts は除く）
+      スクリプトは exe に埋め込むので、配布フォルダには置かない（AsteroidCompileScripts）
   -->
   <Target Name="AsteroidDeployPlayer" AfterTargets="Build">
     <PropertyGroup>

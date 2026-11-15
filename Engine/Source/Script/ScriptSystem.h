@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -79,6 +80,11 @@ namespace EngineCore::Script {
 		// ResourcePath::Script のフォルダ以下の .lua を読み込み、クラスとして ComponentFactory に登録する
 		// エラーはログに出し、残りのファイルは続けて読む
 		void LoadScripts();
+
+		// ScriptCompiler が作ったパック（Lua のバイトコードをまとめたもの）からクラスを読み込む。製品（Player）が exe に埋め込んだものを渡す
+		// バイトコードを受け付けるのはここだけ（ファイルからはテキストだけを読む）。data は呼び出しの間だけ有効であればよい
+		// パックから読んだクラスはホットリロードの対象にならない
+		void LoadScriptsFromPack(const void* data, std::size_t size);
 
 		// ホットリロード（エディタだけ有効にする）。有効なら Update が HotReloadIntervalSeconds ごとにフォルダを調べ、
 		// 変わったファイルを読み直す・増えたファイルを登録する・消えたファイルのクラスを Missing Script にする

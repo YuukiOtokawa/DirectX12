@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -47,6 +48,8 @@ namespace EngineCore {
 		// Lua スクリプトを読み込む。Initialize の後、CreateDefaultScene の前に呼ぶ
 		// エディタは先に GetScriptSystem().SetWatchdogEnabled(true) で無限ループの見張りを有効にしておく
 		void LoadScripts();
+		// 製品用。ScriptCompiler が作ったパック（exe に埋め込んだもの）からスクリプトを読み込む。LoadScripts の代わりに呼ぶ
+		void LoadScriptsFromPack(const void* data, std::size_t size);
 
 		// 初期ワールド（地面・ライト・カメラ等）と PostProcessManager を作る
 		void CreateDefaultScene();

@@ -32,6 +32,10 @@ namespace EngineCore {
 		m_ScriptSystem->LoadScripts();
 	}
 
+	void Engine::LoadScriptsFromPack(const void* data, std::size_t size) {
+		m_ScriptSystem->LoadScriptsFromPack(data, size);
+	}
+
 	void Engine::CreateDefaultScene() {
 		// Initialize default world objects (plane, light, camera)
 		Utility::InitializeWorld(m_ObjectManager);
