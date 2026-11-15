@@ -1,6 +1,7 @@
 #include "SceneViewWindowController.h"
 #include "Render/RenderManager.h"
 #include "ThirdParty/ImGui/Code/imgui.h"
+#include "Editor/Component/EditorCameraController.h"
 
 using namespace GUIController::Window;
 
@@ -58,5 +59,12 @@ void SceneViewWindowController::Draw() {
 
 		// Render the target texture to ImGui window
 		ImGui::Image((ImTextureID)sceneViewTarget->SRVHandle.ptr, drawSize);
+
+		// 画像の上で右ボタンを押したときだけ、エディタカメラの操作を始める（離すまで続く）
+		// フォーカスもこのウィンドウへ移し、入力欄などに WASD が入らないようにする
+		if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+			ImGui::SetWindowFocus();
+			EngineCore::General::EditorCameraController::BeginControl();
+		}
 	}
 }

@@ -9,6 +9,9 @@ namespace Player {
 	class GameApp {
 		EngineCore::Engine m_Engine;
 
+		// exe に埋め込んだスクリプトのパックを読み込む
+		void LoadEmbeddedScripts();
+
 	public:
 		// 描画デバイスを作る。ウィンドウ作成後、表示前に生成する
 		explicit GameApp(HWND hWnd);

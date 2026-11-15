@@ -5,8 +5,7 @@
 using namespace EngineCore::General;
 
 PostProcessComponent::PostProcessComponent() {
-	// デフォルトで InvertColor を登録しておく
-	m_Passes.push_back({ "InvertColor", EngineCore::ResourcePath::Shader("InvertColor.hlsl") });
+	// 既定ではパスを持たない。パスは Inspector（AddPass）から足す
 }
 
 void PostProcessComponent::Start() {

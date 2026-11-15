@@ -1,10 +1,17 @@
 #include "GameViewWindowController.h"
 #include "Render/RenderManager.h"
 #include "ThirdParty/ImGui/Code/imgui.h"
+#include "Engine/Source/Input/Input.h"
 
 using namespace GUIController::Window;
 
 void GameViewWindowController::Draw() {
+	// Game View にフォーカスがあるときだけ、ゲーム（スクリプト）へ入力を渡す
+	// EditorApp::Draw が毎フレーム先に false にしておくので、このウィンドウが閉じていれば渡らない
+	if (ImGui::IsWindowFocused()) {
+		EngineCore::Input::SetEnabled(true);
+	}
+
 	auto renderManager = EngineCore::Render::RenderManager::GetInstance();
 	if (!renderManager) return;
 

@@ -2,14 +2,19 @@
 #include "ThirdParty/ImGui/Code/imgui.h"
 #include "Engine/Source/GameObject/GameObject.h"
 #include "Engine/Source/Component/Transform/Transform.h"
+#include "Engine/Source/Utility/FrameTime.h"
 
 using namespace EngineCore::General;
 
-EditorCameraController::EditorCameraController() : m_BaseMoveSpeed(0.05f), m_LookSensitivity(0.001f) {}
+EditorCameraController::EditorCameraController() : m_MoveSpeed(5.0f), m_LookSensitivity(0.003f) {}
 
-void EditorCameraController::Draw() {
-	// Right click must be held down to control editor camera
+// Engine::Update から毎フレーム1回呼ばれる。ImGui の入力は直前の ImGui フレーム（前フレームの描画時）のもの
+void EditorCameraController::Update() {
+	// 右ボタンを離したら操作を終える（Scene View の外で離しても終わる）
 	if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+		s_IsControlling = false;
+	}
+	if (!s_IsControlling) {
 		return;
 	}
 
@@ -18,7 +23,7 @@ void EditorCameraController::Draw() {
 
 	ImGuiIO& io = ImGui::GetIO();
 
-	// 1. Camera Look Rotation (Right Click + Drag)
+	// 1. 向き（右ドラッグ）。MouseDelta は1フレーム分の移動量なので、deltaTime は掛けない
 	Vector3 rot = transform->GetRotation();
 	rot.y += io.MouseDelta.x * m_LookSensitivity; // Yaw (left/right)
 	rot.x += io.MouseDelta.y * m_LookSensitivity; // Pitch (up/down)
@@ -29,10 +34,10 @@ void EditorCameraController::Draw() {
 
 	transform->SetRotation(rot);
 
-	// 2. Camera Translation Movement (WASD + QE)
-	float currentSpeed = m_BaseMoveSpeed;
+	// 2. 移動（WASD + QE）。フレームレートに依らないよう deltaTime を掛ける
+	float step = m_MoveSpeed * EngineCore::Time::GetDeltaTime();
 	if (io.KeyShift) {
-		currentSpeed *= 3.0f; // Fast move speed (Shift + WASD)
+		step *= 3.0f; // Fast move speed (Shift + WASD)
 	}
 
 	Vector3 pos = transform->GetPosition();
@@ -40,22 +45,22 @@ void EditorCameraController::Draw() {
 	Vector3 right = transform->GetRight();
 
 	if (ImGui::IsKeyDown(ImGuiKey_W)) {
-		pos = pos + forward * currentSpeed;
+		pos = pos + forward * step;
 	}
 	if (ImGui::IsKeyDown(ImGuiKey_S)) {
-		pos = pos - forward * currentSpeed;
+		pos = pos - forward * step;
 	}
 	if (ImGui::IsKeyDown(ImGuiKey_A)) {
-		pos = pos - right * currentSpeed;
+		pos = pos - right * step;
 	}
 	if (ImGui::IsKeyDown(ImGuiKey_D)) {
-		pos = pos + right * currentSpeed;
+		pos = pos + right * step;
 	}
 	if (ImGui::IsKeyDown(ImGuiKey_Q)) {
-		pos.y = pos.y - currentSpeed; // Downward
+		pos.y = pos.y - step; // Downward
 	}
 	if (ImGui::IsKeyDown(ImGuiKey_E)) {
-		pos.y = pos.y + currentSpeed; // Upward
+		pos.y = pos.y + step; // Upward
 	}
 
 	transform->SetPosition(pos);

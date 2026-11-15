@@ -15,10 +15,10 @@ namespace EditorUI {
 	}
 
 	void InspectorRegistry::Draw(EngineCore::General::Component& component) {
-		const char* typeName = component.GetTypeName();
-		ImGui::Text("%s", typeName);
+		// 見出しは型名（Lua のスクリプトならクラス名）、Drawer は GetInspectorTypeName で引く（スクリプトは共通の Drawer）
+		ImGui::Text("%s", component.GetTypeName());
 
-		if (!DrawAs(typeName, component)) {
+		if (!DrawAs(component.GetInspectorTypeName(), component)) {
 			ImGui::TextDisabled("No custom inspector");
 		}
 	}

@@ -34,10 +34,32 @@ private: \
 
 	protected:
 		GameObject* m_Owner = nullptr;
+	private:
+		bool m_IsStarted = false;
 	public:
 		virtual ~Component() = default;
 		virtual void Start();
 		virtual void Update();
+
+		// まだなら Start を1回だけ呼ぶ。GameObject の更新ループが Update の直前に呼ぶ
+		void ExecStart() {
+			if (m_IsStarted) {
+				return;
+			}
+			// Start の中で再び呼ばれても2回目にならないよう、先に済みにする
+			m_IsStarted = true;
+			Start();
+		}
+		bool IsStarted() const { return m_IsStarted; }
+
+		// エディタの Drawer（InspectorRegistry）を引く名前。既定は GetTypeName()
+		// Lua のスクリプトはクラス名ごとに Drawer を登録できないので、ScriptComponent が "ScriptComponent" を返して共通の Drawer を使う
+		virtual const char* GetInspectorTypeName() const { return GetTypeName(); }
+
+		// GameObject::AddComponent が、owner を設定して配列に入れた直後に呼ぶ（Lua の Awake 用）
+		virtual void OnAttach() {}
+		// GameObject が破棄される直前（ObjectManager::RemoveObject）に呼ぶ。この時点ではまだ GameObject は有効（Lua の OnDestroy 用）
+		virtual void OnBeforeDestroy() {}
 
 		virtual void Draw() {}
 		virtual DrawOrder GetDrawOrder() const { return DrawOrder::Default; }

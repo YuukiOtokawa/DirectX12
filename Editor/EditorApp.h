@@ -24,6 +24,9 @@ namespace Editor {
 
 		std::optional<std::uint64_t> m_EditorCameraID;
 
+		// 画面の一番上の帯（"Run Scripts" など、どのウィンドウからでも使う操作）
+		void DrawToolbar();
+
 	public:
 		static EditorApp* GetInstance() { return m_Instance; }
 

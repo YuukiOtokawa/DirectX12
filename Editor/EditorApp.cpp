@@ -10,6 +10,9 @@
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "Editor/Component/EditorCameraController.h"
 #include "Engine/Source/Asset/MeshAsset.h"
+#include "Engine/Source/Input/Input.h"
+#include "Engine/Source/Script/ScriptSystem.h"
+#include "ThirdParty/ImGui/Code/imgui.h"
 #include "Tools/AssetPipeline/ModelImporter.h"
 
 namespace Editor {
@@ -22,6 +25,10 @@ namespace Editor {
 		EngineCore::Asset::SetMeshImporter(&AssetPipeline::ImportModel);
 		// エディタはリポジトリ内のアセット・シェーダーを直接読む（シェーダーのホットリロードのため）
 		m_Engine.Initialize(hWnd, EngineCore::ResourcePath::Layout::Repository);
+		// エディタだけ、スクリプトの無限ループ・長すぎる処理を打ち切る（読み込みより前に有効にする）
+		m_Engine.GetScriptSystem().SetWatchdogEnabled(true);
+		// エディタだけ、Assets/Scripts の .lua を保存したら読み直す
+		m_Engine.GetScriptSystem().SetHotReloadEnabled(true);
 	}
 
 	EditorApp::~EditorApp() {
@@ -47,6 +54,7 @@ namespace Editor {
 			transform->SetRotation(Vector3(0.2f, 0.0f, 0.0f)); // Look down slightly
 		}
 
+		m_Engine.LoadScripts();
 		m_Engine.CreateDefaultScene();
 	}
 
@@ -89,6 +97,12 @@ namespace Editor {
 
 		m_ImGuiController.BeginFrame();
 
+		// ゲームへの入力は、Game View にフォーカスがあるときだけ（GameViewWindowController が true に戻す）
+		// ここで決めた値が次フレームの Engine::Update で使われる
+		EngineCore::Input::SetEnabled(false);
+
+		DrawToolbar();
+
 		m_WindowManager.Draw();
 		m_WindowManager.DrawWindows();
 
@@ -96,6 +110,27 @@ namespace Editor {
 		m_ImGuiController.EndFrame();
 
 		m_Engine.EndFrame();
+	}
+
+	void EditorApp::DrawToolbar() {
+		// 画面の一番上の帯（ImGui のメインメニューバー）。どのウィンドウを開いていても押せる
+		// メインメニューバーの分だけ ImGui の作業領域が下がるので、ドッキング領域と重ならない（次のフレームから反映）
+		if (!ImGui::BeginMainMenuBar()) {
+			return;
+		}
+
+		// スクリプト実行の ON / OFF（仕様書「スクリプト機能」#1）。OFF の間は Lua の Start / Update を呼ばない
+		// 本当の Play / Stop（止めたらシーンを元に戻す）はシーン機能で作る。それまでは ON の間の変更は戻らない
+		// ImGui は日本語のフォントを読み込んでいないので、表示は英語にする
+		if (auto* scripts = EngineCore::Script::ScriptSystem::GetInstance()) {
+			bool running = scripts->IsRunning();
+			if (ImGui::Checkbox("Run Scripts", &running)) {
+				scripts->SetRunning(running);
+			}
+			ImGui::TextDisabled(running ? "(changes made while running are NOT reverted)" : "(scripts are stopped)");
+		}
+
+		ImGui::EndMainMenuBar();
 	}
 
 	void EditorApp::MenuBarCommand(WPARAM wParam) {

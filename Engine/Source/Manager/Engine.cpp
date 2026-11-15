@@ -8,18 +8,32 @@
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "Engine/Source/Component/PostProcessComponent.h"
 #include "Engine/Source/Utility/WorldInitializer.h"
+#include "Engine/Source/Utility/FrameTime.h"
+#include "Engine/Source/Input/Input.h"
+#include "Engine/Source/Script/ScriptSystem.h"
 
 namespace EngineCore {
 
 	Engine::Engine() {
 		m_ObjectManager = Manager::ObjectManager::GetInstance();
+		// Lua VM は描画デバイスに依存しないので、最初に作っておく（exe が Initialize の前に設定できるように）
+		m_ScriptSystem = std::make_unique<Script::ScriptSystem>();
 	}
 
 	Engine::~Engine() = default;
 
 	void Engine::Initialize(HWND hWnd, ResourcePath::Layout layout) {
 		ResourcePath::SetLayout(layout);
+		Input::Initialize(hWnd);
 		m_RenderManager = std::make_unique<Render::RenderManager>(hWnd);
+	}
+
+	void Engine::LoadScripts() {
+		m_ScriptSystem->LoadScripts();
+	}
+
+	void Engine::LoadScriptsFromPack(const void* data, std::size_t size) {
+		m_ScriptSystem->LoadScriptsFromPack(data, size);
 	}
 
 	void Engine::CreateDefaultScene() {
@@ -34,6 +48,13 @@ namespace EngineCore {
 	}
 
 	void Engine::Update() {
+		// このフレームの経過時間と入力を、オブジェクトの Update より先に確定する
+		Time::Tick();
+		Input::Update();
+
+		// スクリプトのホットリロード（エディタだけ）。コールバックの途中でクラスが入れ替わらないよう、オブジェクトの Update より前に行う
+		m_ScriptSystem->Update();
+
 		// 前フレームのGUIで要求された削除を、コマンド記録前に処理する
 		m_ObjectManager->FlushRemovedObjects();
 

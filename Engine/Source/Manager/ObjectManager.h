@@ -53,6 +53,8 @@ namespace EngineCore::Manager {
 		void FlushRemovedObjects();
 
 		bool IsValid(const uint64_t id) const;
+		// ID（ハンドル）からオブジェクトを引く。破棄済み・不正な ID なら nullptr
+		General::GameObject* FindObject(const uint64_t id) const;
 
 		const std::vector<GameObjectEntry>& GetObjects() const {
 			return m_Objects;

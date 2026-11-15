@@ -2,6 +2,7 @@
 
 #include "Object.h"
 #include "GameObject/GameObject.h"
+#include "Engine/Source/Component/Component.h"
 #include "Engine/Source/Render/RenderSystem.h"
 #include "Engine/Source/Render/RenderManager.h"
 
@@ -55,6 +56,19 @@ namespace EngineCore::Manager {
 			return;
 		}
 		auto index = GetIndex(id);
+
+		// 破棄の直前に各コンポーネントへ知らせる（Lua の OnDestroy。この時点ではまだ GameObject は有効）
+		// 通知の中でオブジェクトやコンポーネントが作られると配列が伸びるので、添字で回して後から m_Objects を引き直す
+		{
+			General::GameObject* object = m_Objects[index].object.get();
+			const size_t count = object->GetComponents().size();
+			for (size_t i = 0; i < count; ++i) {
+				if (auto* component = object->GetComponents()[i].get()) {
+					component->OnBeforeDestroy();
+				}
+			}
+		}
+
 		if (m_SelectedObject == m_Objects[index].object.get()) {
 			m_SelectedObject = nullptr;
 		}
@@ -78,10 +92,20 @@ namespace EngineCore::Manager {
 		if (renderManager) {
 			renderManager->WaitGPU();
 		}
-		for (auto id : m_PendingRemoveIDs) {
+		// 破棄の通知（Lua の OnDestroy）の中で新しく削除が要求されることがあるので、取り出してから回す
+		// その場合の削除は次のフレームで行う
+		std::vector<uint64_t> ids;
+		ids.swap(m_PendingRemoveIDs);
+		for (auto id : ids) {
 			RemoveObject(id);
 		}
-		m_PendingRemoveIDs.clear();
+	}
+
+	General::GameObject* ObjectManager::FindObject(const uint64_t id) const {
+		if (!IsValid(id)) {
+			return nullptr;
+		}
+		return m_Objects[GetIndex(id)].object.get();
 	}
 
 	bool ObjectManager::IsValid(const uint64_t id) const {
@@ -105,9 +129,12 @@ namespace EngineCore::Manager {
 	}
 
 	void ObjectManager::UpdateObjects() {
-		for (const auto& object : m_Objects) {
-			if (object.object) {
-				object.object->ExecUpdate();
+		// Update の中（Lua など）で CreateObject されると m_Objects が伸びて参照が無効になるので、添字で回す
+		// 途中で作られたオブジェクトは次のフレームから Update する
+		const size_t count = m_Objects.size();
+		for (size_t i = 0; i < count; ++i) {
+			if (General::GameObject* object = m_Objects[i].object.get()) {
+				object->ExecUpdate();
 			}
 		}
 	}

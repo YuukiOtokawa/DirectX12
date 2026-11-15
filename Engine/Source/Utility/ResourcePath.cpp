@@ -31,6 +31,10 @@ namespace EngineCore::ResourcePath {
 		return (s_Layout == Layout::Repository ? "Engine/Shader/" : "Resource/Shader/") + fileName;
 	}
 
+	std::string Script(const std::string& fileName) {
+		return (s_Layout == Layout::Repository ? "Assets\\Scripts\\" : "Resource\\Script\\") + fileName;
+	}
+
 	std::string CompiledShader(const std::string& shaderFile, const std::string& entryPoint) {
 		return ReplaceExtension(shaderFile, "." + entryPoint + ".cso");
 	}

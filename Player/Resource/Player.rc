@@ -1,0 +1,8 @@
+// AsteroidPlayer.exe resources.
+// Keep this file ASCII (rc.exe reads it with the ANSI code page).
+//
+// ASTEROID_SCRIPTS: all Lua scripts as one bytecode pack (see .agent/specs and Tools/ScriptCompiler/Main.cpp).
+// Scripts.pak is generated into $(IntDir) by the AsteroidCompileScripts target in Player.vcxproj
+// before this file is compiled; $(IntDir) is on the resource include path so rc.exe can find it.
+
+ASTEROID_SCRIPTS RCDATA "Scripts.pak"

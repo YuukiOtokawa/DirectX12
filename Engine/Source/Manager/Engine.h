@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -23,6 +24,10 @@ namespace EngineCore::Render {
 	class RenderManager;
 }
 
+namespace EngineCore::Script {
+	class ScriptSystem;
+}
+
 namespace EngineCore {
 
 	// エンジン本体。描画とオブジェクト管理を所有し、エディタ・製品の両方の exe から使う
@@ -30,6 +35,7 @@ namespace EngineCore {
 	class ENGINE_API Engine {
 		std::unique_ptr<Render::RenderManager> m_RenderManager;
 		Manager::ObjectManager* m_ObjectManager = nullptr;
+		std::unique_ptr<Script::ScriptSystem> m_ScriptSystem;
 
 	public:
 		Engine();
@@ -38,6 +44,12 @@ namespace EngineCore {
 		// 描画デバイスを作る。ウィンドウ作成後、表示前に呼ぶ
 		// layout はアセット・シェーダーの参照先（エディタは Repository、製品は Distribution）。シェーダーのコンパイル前に決める必要がある
 		void Initialize(HWND hWnd, ResourcePath::Layout layout);
+
+		// Lua スクリプトを読み込む。Initialize の後、CreateDefaultScene の前に呼ぶ
+		// エディタは先に GetScriptSystem().SetWatchdogEnabled(true) で無限ループの見張りを有効にしておく
+		void LoadScripts();
+		// 製品用。ScriptCompiler が作ったパック（exe に埋め込んだもの）からスクリプトを読み込む。LoadScripts の代わりに呼ぶ
+		void LoadScriptsFromPack(const void* data, std::size_t size);
 
 		// 初期ワールド（地面・ライト・カメラ等）と PostProcessManager を作る
 		void CreateDefaultScene();
@@ -55,5 +67,6 @@ namespace EngineCore {
 
 		Render::RenderManager& GetRenderManager() { return *m_RenderManager; }
 		Manager::ObjectManager& GetObjectManager() { return *m_ObjectManager; }
+		Script::ScriptSystem& GetScriptSystem() { return *m_ScriptSystem; }
 	};
 }

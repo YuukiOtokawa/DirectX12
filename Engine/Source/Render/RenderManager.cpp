@@ -1182,10 +1182,11 @@ void EngineCore::Render::RenderManager::BeginForwardTransparentPass() {
         RENDER_TARGET_TYPE::BACK_BUFFER) {
         return;
     }
-
     RENDER_TARGET *lightedColorBuffer =
         m_RenderTargetManager.GetLightedColorBuffer();
     RENDER_TARGET *depthTexture = m_RenderTargetManager.GetDepthTexture();
+    D3D12_CPU_DESCRIPTOR_HANDLE depthBufferHandle =
+        m_RenderTargetManager.GetDepthBufferHandle();
 
     // 深度: DEPTH_WRITE -> DEPTH_READ | PIXEL_SHADER_RESOURCE
     // 深度テストをしながら、半透明シェーダーから TextureDepth (t2) として読めるようにする。

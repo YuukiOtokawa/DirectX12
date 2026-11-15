@@ -88,7 +88,14 @@ int main(int argc, char** argv) {
 	}
 
 	bool ok = true;
-	for (const auto& item : fs::recursive_directory_iterator(srcDir)) {
+	for (auto it = fs::recursive_directory_iterator(srcDir); it != fs::recursive_directory_iterator(); ++it) {
+		const auto& item = *it;
+		// Assets 直下の Scripts（Lua スクリプト）はコピーしない。製品では ScriptCompiler がバイトコードにして exe に埋め込む
+		// （仕様書「スクリプト機能」Phase 5）
+		if (it.depth() == 0 && item.is_directory() && item.path().filename() == "Scripts") {
+			it.disable_recursion_pending();
+			continue;
+		}
 		if (!item.is_regular_file()) continue;
 
 		const fs::path& source = item.path();

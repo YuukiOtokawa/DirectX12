@@ -9,7 +9,19 @@ EngineCore::General::GameObject::GameObject() {}
 
 EngineCore::General::GameObject::~GameObject() = default;
 
-void EngineCore::General::GameObject::Update() {}
+void EngineCore::General::GameObject::Update() {
+    // Update の中で AddComponent されると配列が伸びるので、添字で回す
+    // 途中で追加されたコンポーネントは、次のフレームから Start / Update する
+    const size_t count = m_Components.size();
+    for (size_t i = 0; i < count; ++i) {
+        Component* component = m_Components[i].get();
+        if (!component) {
+            continue;
+        }
+        component->ExecStart();
+        component->Update();
+    }
+}
 
 void EngineCore::General::GameObject::Draw() {
 	// グローバル描画順ソート（RenderSystem）に移行したため、ここでは何もしません
@@ -19,9 +31,12 @@ EngineCore::General::Component* EngineCore::General::GameObject::AddComponent(st
 	if (!component) {
 		return nullptr;
 	}
+	Component* raw = component.get();
 	component->SetOwner(this);
 	m_Components.push_back(std::move(component));
-	return m_Components.back().get();
+	// OnAttach の中でさらに AddComponent されると配列が伸びるので、先に取ったポインタを使う
+	raw->OnAttach();
+	return raw;
 }
 
 void EngineCore::General::GameObject::SetName(const std::string& name) {
