@@ -4,18 +4,15 @@
 -Wno-unused
 -Wno-unused-parameter
 -Wno-sign-compare
--std=gnu++17
--Iatcoder-library/
--IC:/Program Files (x86)/Microsoft DirectX SDK (June 2010)/Include
--ICode\Component
--ICode
--Iyaml-cpp\Code
--ICode\Render
--IC:\Program Files (x86)\Windows Kits\10\Include\10.0.28000.0\um
+-std=c++20
+-xc++
+-D_WINDOWS
+-D_DEBUG
+-DYAML_CPP_STATIC_DEFINE
 -I.
-
-InlayHints:
-    Enabled: Yes
-    ParameterNames: Yes
-    DeducedTypes: Yes
-    Dessignators: Yes
+-IEngine/Source
+-IEngine/Source/Component
+-IEngine/Source/Render
+-IThirdParty/yaml-cpp/Code
+-IThirdParty/lua/src
+-IThirdParty/sol2/include
