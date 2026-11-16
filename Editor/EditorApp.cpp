@@ -51,7 +51,7 @@ namespace Editor {
 		auto transform = editorCameraObj->GetComponent<EngineCore::General::Transform>();
 		if (transform) {
 			transform->SetPosition(Vector3(0.0f, 3.0f, -8.0f));
-			transform->SetRotation(Vector3(0.2f, 0.0f, 0.0f)); // Look down slightly
+			transform->SetRotation(Vector3(0.2f, 1.57f, 0.0f)); // Look down slightly
 		}
 
 		m_Engine.LoadScripts();

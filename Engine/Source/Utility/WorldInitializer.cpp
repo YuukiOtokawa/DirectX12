@@ -85,7 +85,7 @@ namespace EngineCore::Utility {
             auto skyTransform = skyObj->GetComponent<General::Transform>();
             if (skyTransform) {
                 skyTransform->SetPosition(Vector3(0.0f, 0.0f, 0.0f));
-                skyTransform->SetScale(Vector3(10.0f, 10.0f, 10.0f));
+                skyTransform->SetScale(Vector3(1000.0f, 1000.0f, 1000.0f));
                 skyTransform->SetRotation(Vector3(0.0f, 0.0f, 0.0f));
             }
 
