@@ -278,4 +278,7 @@
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <FxCompile Include="Shader\Field.hlsl" />
+  </ItemGroup>
 </Project>
