@@ -7,6 +7,10 @@ MeshField::MeshField() : MeshFilter() {
 }
 
 void MeshField::CreateMesh(int NumVertexX, int NumVertexY) {
+    if (NumVertexX < 2 || NumVertexY < 2) {
+        return;
+    }
+
     std::vector<EngineCore::Render::Types::VERTEX> vertices;
     std::vector<unsigned int> indices;
 
@@ -40,5 +44,9 @@ void MeshField::CreateMesh(int NumVertexX, int NumVertexY) {
         }
     }
 
+    SetPrimitiveTopology(EngineCore::Render::PrimitiveTopology::TriangleList);
     SetVertexData("MeshField", vertices, indices);
+    if (auto* vertexData = GetVertexData()) {
+        vertexData->SetPrimitiveTopology(EngineCore::Render::PrimitiveTopology::TriangleList);
+    }
 }
