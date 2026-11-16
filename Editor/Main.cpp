@@ -1,6 +1,7 @@
 
 #include "Engine/Source/Manager/Main.h"
 #include "Editor/EditorApp.h"
+#include "Engine/Source/Input/Input.h"
 #include "Engine/Source/Render/RenderManager.h"
 #include "Engine/Source/Utility/Log.h"
 #include <exception>
@@ -194,6 +195,12 @@ void EngineMenuBarCommand(WPARAM wParam) {
 
 LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
+	EngineCore::Input::HandleWindowMessage(
+		hWnd,
+		message,
+		static_cast<std::uintptr_t>(wParam),
+		static_cast<std::intptr_t>(lParam));
+
 	if (g_EditorApp && g_EditorApp->WndProc(hWnd,message,wParam,lParam))
 		return true;
 
@@ -212,14 +219,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 		break;
 
 	case WM_KEYDOWN:
-		switch (wParam)
+		if (wParam == VK_F11 && (lParam & (1LL << 30)) == 0)
 		{
-		case VK_ESCAPE:
-			DestroyWindow(hWnd);
-			break;
-		case VK_F11:
 			ChangeFullWindow();
-			break;
 		}
 		break;
 
