@@ -182,11 +182,17 @@ void ChangeFullWindow()
 
 void EngineMenuBarCommand(WPARAM wParam) {
 	switch (LOWORD(wParam)) {
-	case ID_WINDOW_NEWWINDOW:
-		g_EditorApp->MenuBarCommand(wParam);
-		break;
 	case ID_FILE_EXIT:
 		DestroyWindow(g_Window);
+		break;
+	case ID_WINDOW_NEWWINDOW:
+	case ID_FILE_NEWSCENE:
+	case ID_FILE_OPENSCENE:
+	case ID_FILE_SAVESCENE:
+	case ID_FILE_SAVESCENEAS:
+		if (g_EditorApp) {
+			g_EditorApp->MenuBarCommand(wParam);
+		}
 		break;
 	default:
 		break;

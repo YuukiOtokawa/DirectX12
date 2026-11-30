@@ -298,6 +298,7 @@ namespace EngineCore::Script {
 		bool watchdogEnabled = false;
 		bool running = false;
 		bool hotReloadEnabled = false;
+		bool deferAwake = false;
 		Clock::time_point nextPoll{};
 		bool warnedMissingFolder = false;
 
@@ -814,8 +815,22 @@ namespace EngineCore::Script {
 		}
 
 		m_Impl->instances.emplace(handle, Impl::InstanceInfo{ className, owner->GetID() });
-		m_Impl->CallMethod(handle, "Awake", nullptr);
+		if (!m_Impl->deferAwake) {
+			m_Impl->CallMethod(handle, "Awake", nullptr);
+		}
 		return handle;
+	}
+
+	void ScriptSystem::SetDeferAwake(bool defer) {
+		m_Impl->deferAwake = defer;
+	}
+
+	bool ScriptSystem::IsDeferAwake() const {
+		return m_Impl->deferAwake;
+	}
+
+	void ScriptSystem::CallAwake(InstanceHandle handle) {
+		m_Impl->CallMethod(handle, "Awake", nullptr);
 	}
 
 	void ScriptSystem::DestroyInstance(InstanceHandle handle) {

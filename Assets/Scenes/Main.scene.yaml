@@ -1,0 +1,102 @@
+version: 1
+name: Main
+objects:
+  - id: 1
+    name: PostProcessManager
+    active: true
+    components:
+      - type: Transform
+        position: [0, 0, 0]
+        rotation: [0, 0, 0]
+        scale: [1, 1, 1]
+      - type: PostProcessComponent
+        passes:
+          []
+  - id: 2
+    name: GameCamera
+    active: true
+    components:
+      - type: Transform
+        position: [0, 4, -10]
+        rotation: [-0.3, 1.6, 0]
+        scale: [1, 1, 1]
+      - type: Camera
+        fov: 60
+        near: 0.1
+        far: 1000
+        targetPosition: [-0.30044258, 0.8171499, 0.28490162]
+  - id: 3
+    name: DirectionalLight
+    active: true
+    components:
+      - type: Transform
+        position: [0, 5, 0]
+        rotation: [-0.5, 0.5, 0]
+        scale: [1, 1, 1]
+      - type: Light
+        lightType: Directional
+        color: [1, 1, 1, 1]
+        exposure: 1
+        shadowOrthoSize: 1
+        shadowFov: 90
+        shadowNear: 0.5
+        shadowFar: 100
+  - id: 4
+    name: SkyDome
+    active: true
+    components:
+      - type: Transform
+        position: [0, 0, 0]
+        rotation: [0, 0, 0]
+        scale: [1000, 1000, 1000]
+      - type: MeshFilter
+        mesh: sky.obj
+        primitiveTopology: TriangleList
+      - type: MeshRenderer
+        castShadows: false
+        material:
+          shader: Unlit.hlsl
+          renderPass: ForwardOpaque
+          cullMode: Back
+          properties:
+            BaseColor: [1, 1, 1, 1]
+            EmissionColor: [0, 0, 0, 1]
+            Metallic: 0
+            Specular: 0.5
+            Roughness: 0.5
+            NormalWeight: 1
+  - id: 5
+    name: GroundPlane
+    active: true
+    components:
+      - type: Transform
+        position: [0, 0, 0]
+        rotation: [0, 0, 0]
+        scale: [5, 5, 5]
+      - type: MeshFilter
+        mesh: builtin:Plane
+        textures:
+          - field004.dds
+        primitiveTopology: TriangleList
+      - type: MeshRenderer
+        castShadows: true
+        material:
+          shader: Geometry.hlsl
+          renderPass: DeferredOpaque
+          cullMode: Back
+          properties:
+            BaseColor: [1, 1, 1, 1]
+            EmissionColor: [0, 0, 0, 1]
+            Metallic: 0
+            Specular: 0.5
+            Roughness: 0.5
+            NormalWeight: 1
+      - type: Rotator
+        properties:
+          speed: 90
+          axis: [0, 1, 0]
+          spinning: true
+          label: rotator
+          logInterval: 0
+          partner: ~
+          text: test text

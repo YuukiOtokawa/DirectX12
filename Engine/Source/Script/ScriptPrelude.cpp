@@ -175,6 +175,11 @@ Input = readOnly("Input", {
     mouseDelta = native.getMouseDelta,
 })
 
+Scene = readOnly("Scene", {
+    Load = native.loadScene,
+    GetCurrentName = native.getCurrentSceneName,
+})
+
 -- C++ から呼ぶ関数 ---------------------------------------------------------------
 
 function Asteroid.setLoading(value)

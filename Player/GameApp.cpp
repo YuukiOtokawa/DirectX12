@@ -20,7 +20,7 @@ namespace Player {
 		// 製品では無限ループの見張りをしない（仕様書「スクリプト機能」#4）
 		// スクリプトは .lua を読まず、ビルド時に exe へ埋め込んだバイトコードのパックから読む（同 Phase 5、#11）
 		LoadEmbeddedScripts();
-		m_Engine.CreateDefaultScene();
+		m_Engine.LoadInitialScene();
 	}
 
 	void GameApp::LoadEmbeddedScripts() {

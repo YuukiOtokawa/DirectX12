@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include "Engine/Source/Manager/Engine.h"
 #include "Editor/GUIController/ImGuiController.h"
@@ -23,9 +24,26 @@ namespace Editor {
 		GUIController::Window::WindowManager m_WindowManager;
 
 		std::optional<std::uint64_t> m_EditorCameraID;
+		HWND m_WindowHandle = nullptr;
 
-		// 画面の一番上の帯（"Run Scripts" など、どのウィンドウからでも使う操作）
+		// Play / Stop モード（Play 開始時のシーンを YAML で退避し、Stop 時に復元する）
+		bool m_IsPlaying = false;
+		bool m_PendingStartPlay = false;
+		bool m_PendingStopPlay = false;
+		std::string m_PlaySnapshotYaml;
+		std::string m_PlaySnapshotScenePath;
+
+		// 画面の一番上の帯（Play / Stop、現在シーン名など、どのウィンドウからでも使う操作）
 		void DrawToolbar();
+		void UpdateWindowTitle();
+
+		void HandleNewScene();
+		void HandleOpenScene();
+		void HandleSaveScene();
+		void HandleSaveSceneAs();
+
+		void StartPlayMode();
+		void StopPlayMode();
 
 	public:
 		static EditorApp* GetInstance() { return m_Instance; }

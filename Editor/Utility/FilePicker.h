@@ -1,6 +1,16 @@
 #pragma once
 
 #include <string>
-#include <ShObjIdl.h> // IFileOpenDialog
+#include <ShObjIdl.h> // IFileOpenDialog / IFileSaveDialog
 
-std::string OpenFileDialog(const COMDLG_FILTERSPEC* pFilterSpecs = nullptr, UINT filterCount = 0);
+std::string OpenFileDialog(
+	const COMDLG_FILTERSPEC* pFilterSpecs = nullptr,
+	UINT filterCount = 0,
+	const wchar_t* initialDir = nullptr);
+
+std::string SaveFileDialog(
+	const COMDLG_FILTERSPEC* pFilterSpecs = nullptr,
+	UINT filterCount = 0,
+	const wchar_t* defaultExtension = nullptr,
+	const wchar_t* defaultFileName = nullptr,
+	const wchar_t* initialDir = nullptr);

@@ -12,8 +12,14 @@
 #include "Engine/Source/Asset/MeshAsset.h"
 #include "Engine/Source/Input/Input.h"
 #include "Engine/Source/Script/ScriptSystem.h"
+#include "Engine/Source/Scene/SceneManager.h"
+#include "Engine/Source/Utility/Log.h"
+#include "Engine/Source/Utility/ResourcePath.h"
+#include "Editor/Utility/FilePicker.h"
 #include "ThirdParty/ImGui/Code/imgui.h"
 #include "Tools/AssetPipeline/ModelImporter.h"
+
+#include <filesystem>
 
 namespace Editor {
 
@@ -36,6 +42,7 @@ namespace Editor {
 	}
 
 	void EditorApp::Initialize(HWND hWnd) {
+		m_WindowHandle = hWnd;
 		m_ImGuiController.Initialize(hWnd);
 		m_WindowManager.Initialize();
 
@@ -43,6 +50,8 @@ namespace Editor {
 		auto editorCameraObj = m_Engine.GetObjectManager().CreateObject();
 		m_EditorCameraID = editorCameraObj->GetID();
 		editorCameraObj->SetName("EditorCamera");
+		// EditorCamera はシーン保存の対象外かつシーン切替時に破棄しない
+		editorCameraObj->SetPersistent(true);
 		editorCameraObj->AddComponent<EngineCore::General::Transform>();
 		editorCameraObj->AddComponent<EngineCore::General::Camera>();
 		editorCameraObj->AddComponent<EngineCore::General::EditorCameraController>();
@@ -55,11 +64,25 @@ namespace Editor {
 		}
 
 		m_Engine.LoadScripts();
-		m_Engine.CreateDefaultScene();
+		m_Engine.LoadInitialScene();
+		UpdateWindowTitle();
 	}
 
 	void EditorApp::Update() {
+		// DrawToolbar（コマンドリスト記録中）で押された Play / Stop を、フレーム境界（コマンド記録前）で安全に処理する
+		if (m_PendingStopPlay) {
+			m_PendingStopPlay = false;
+			StopPlayMode();
+		} else if (m_PendingStartPlay) {
+			m_PendingStartPlay = false;
+			StartPlayMode();
+		}
+
+		const std::string prevSceneName = m_Engine.GetSceneManager().GetCurrentSceneName();
 		m_Engine.Update();
+		if (m_Engine.GetSceneManager().GetCurrentSceneName() != prevSceneName) {
+			UpdateWindowTitle();
+		}
 	}
 
 	EngineCore::General::Camera* EditorApp::FindEditorCamera() {
@@ -119,24 +142,145 @@ namespace Editor {
 			return;
 		}
 
-		// スクリプト実行の ON / OFF（仕様書「スクリプト機能」#1）。OFF の間は Lua の Start / Update を呼ばない
-		// 本当の Play / Stop（止めたらシーンを元に戻す）はシーン機能で作る。それまでは ON の間の変更は戻らない
+		// Play / Stop ボタン（Draw 中はコマンドリスト記録中のため予約だけ行い、次フレームの Update 冒頭で切り替える）
 		// ImGui は日本語のフォントを読み込んでいないので、表示は英語にする
-		if (auto* scripts = EngineCore::Script::ScriptSystem::GetInstance()) {
-			bool running = scripts->IsRunning();
-			if (ImGui::Checkbox("Run Scripts", &running)) {
-				scripts->SetRunning(running);
+		if (!m_IsPlaying) {
+			if (ImGui::Button("Play")) {
+				m_PendingStartPlay = true;
 			}
-			ImGui::TextDisabled(running ? "(changes made while running are NOT reverted)" : "(scripts are stopped)");
+		} else {
+			if (ImGui::Button("Stop")) {
+				m_PendingStopPlay = true;
+			}
+		}
+
+		ImGui::SameLine();
+		const std::string& sceneName = m_Engine.GetSceneManager().GetCurrentSceneName();
+		const char* displayName = sceneName.empty() ? "(Unsaved)" : sceneName.c_str();
+		if (m_IsPlaying) {
+			ImGui::TextDisabled("Scene: %s [Playing]", displayName);
+		} else {
+			ImGui::TextDisabled("Scene: %s", displayName);
 		}
 
 		ImGui::EndMainMenuBar();
+	}
+
+	void EditorApp::UpdateWindowTitle() {
+		if (!m_WindowHandle) return;
+		const std::string& sceneName = m_Engine.GetSceneManager().GetCurrentSceneName();
+		std::string title = "Asteroid Editor - " + (sceneName.empty() ? std::string("Untitled") : sceneName);
+		if (m_IsPlaying) {
+			title += " [Playing]";
+		}
+		SetWindowTextA(m_WindowHandle, title.c_str());
+	}
+
+	void EditorApp::StartPlayMode() {
+		if (m_IsPlaying) return;
+		auto& sceneManager = m_Engine.GetSceneManager();
+		m_PlaySnapshotYaml = sceneManager.SerializeToString();
+		m_PlaySnapshotScenePath = sceneManager.GetCurrentScenePath();
+		m_IsPlaying = true;
+		m_Engine.GetScriptSystem().SetRunning(true);
+		UpdateWindowTitle();
+		EngineCore::Log::Write(EngineCore::Log::Level::Info, "[Editor] Entered Play mode.");
+	}
+
+	void EditorApp::StopPlayMode() {
+		if (!m_IsPlaying) return;
+		m_Engine.GetScriptSystem().SetRunning(false);
+		m_IsPlaying = false;
+
+		auto& sceneManager = m_Engine.GetSceneManager();
+		if (!m_PlaySnapshotYaml.empty()) {
+			sceneManager.DeserializeFromString(m_PlaySnapshotYaml);
+			sceneManager.SetCurrentScenePath(m_PlaySnapshotScenePath);
+			m_PlaySnapshotYaml.clear();
+			m_PlaySnapshotScenePath.clear();
+		}
+		UpdateWindowTitle();
+		EngineCore::Log::Write(EngineCore::Log::Level::Info, "[Editor] Exited Play mode (scene restored).");
+	}
+
+	void EditorApp::HandleNewScene() {
+		if (m_IsPlaying) {
+			StopPlayMode();
+		}
+		m_Engine.GetSceneManager().NewScene(true);
+		UpdateWindowTitle();
+	}
+
+	void EditorApp::HandleOpenScene() {
+		if (m_IsPlaying) {
+			StopPlayMode();
+		}
+		std::error_code ec;
+		std::filesystem::create_directories("Assets\\Scenes", ec);
+
+		COMDLG_FILTERSPEC filters[] = {
+			{ L"Scene Files (*.scene.yaml;*.yaml)", L"*.scene.yaml;*.yaml" },
+			{ L"All Files (*.*)", L"*.*" }
+		};
+		const std::string path = OpenFileDialog(filters, _countof(filters), L"Assets\\Scenes");
+		if (path.empty()) {
+			return;
+		}
+		m_Engine.GetSceneManager().LoadSceneImmediate(path);
+		UpdateWindowTitle();
+	}
+
+	void EditorApp::HandleSaveScene() {
+		if (m_IsPlaying) {
+			EngineCore::Log::Write(EngineCore::Log::Level::Warning, "[Editor] Cannot save scene while playing. Stop Play mode first.");
+			return;
+		}
+		auto& sceneManager = m_Engine.GetSceneManager();
+		if (sceneManager.GetCurrentScenePath().empty()) {
+			HandleSaveSceneAs();
+			return;
+		}
+		sceneManager.SaveCurrentScene();
+		UpdateWindowTitle();
+	}
+
+	void EditorApp::HandleSaveSceneAs() {
+		if (m_IsPlaying) {
+			EngineCore::Log::Write(EngineCore::Log::Level::Warning, "[Editor] Cannot save scene while playing. Stop Play mode first.");
+			return;
+		}
+		std::error_code ec;
+		std::filesystem::create_directories("Assets\\Scenes", ec);
+
+		COMDLG_FILTERSPEC filters[] = {
+			{ L"Scene Files (*.scene.yaml)", L"*.scene.yaml" },
+			{ L"YAML Files (*.yaml)", L"*.yaml" },
+			{ L"All Files (*.*)", L"*.*" }
+		};
+		std::string path = SaveFileDialog(filters, _countof(filters), L"scene.yaml", L"Main.scene.yaml", L"Assets\\Scenes");
+		if (path.empty()) {
+			return;
+		}
+		m_Engine.GetSceneManager().SaveScene(path);
+		UpdateWindowTitle();
 	}
 
 	void EditorApp::MenuBarCommand(WPARAM wParam) {
 		switch (LOWORD(wParam)) {
 		case ID_WINDOW_NEWWINDOW:
 			m_WindowManager.NewWindow<GUIController::Window::DefaultWindowController>()->Initialize();
+			break;
+		case ID_FILE_NEWSCENE:
+			HandleNewScene();
+			break;
+		case ID_FILE_OPENSCENE:
+			HandleOpenScene();
+			break;
+		case ID_FILE_SAVESCENE:
+			HandleSaveScene();
+			break;
+		case ID_FILE_SAVESCENEAS:
+			HandleSaveSceneAs();
 			break;
 		}
 	}

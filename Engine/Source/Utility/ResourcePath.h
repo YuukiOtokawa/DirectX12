@@ -30,6 +30,17 @@ namespace EngineCore::ResourcePath {
 	// Lua スクリプトのフォルダ（ScriptSystem::LoadScripts とホットリロードが使う）。Repository: Assets\Scripts\、Distribution: Resource\Script\
 	// 製品（Player）はこのフォルダを読まず、exe に埋め込んだパックから読む（スクリプト機能の Phase 5）。Distribution の値は今は使われない
 	ENGINE_API std::string Script(const std::string& fileName);
+	// シーンファイル（.scene.yaml）のフォルダ。Repository: Assets\Scenes\、Distribution: Resource\Asset\Scenes\
+	// AssetImporter が Assets\Scenes をそのまま Resource\Asset\Scenes にコピーするため、製品でも同じ相対パスで読める
+	ENGINE_API std::string Scene(const std::string& fileName);
+
+	// 任意のパスを Assets/ または Engine/Shader/ 基準の相対パス（'/' 区切り）に正規化する（シーン保存用）
+	ENGINE_API std::string ToRelativeAssetPath(const std::string& path);
+	ENGINE_API std::string ToRelativeShaderPath(const std::string& path);
+	// シーン名（"Stage1", "Stages/Stage1", "Stage1.scene.yaml" など）または既存ファイルパスを実際のパスに解決する
+	ENGINE_API std::string ResolveScenePath(const std::string& sceneNameOrPath);
+	// シーンファイルのパスからシーン名（".scene.yaml" や ".yaml" を除いた名前）を取り出す
+	ENGINE_API std::string ExtractSceneName(const std::string& filePath);
 
 	// ツール exe が出力するファイルのパス。元ファイルのパスの拡張子を置き換えて作る
 	// 例: "Resource/Shader/Bloom.hlsl" と "pixBlurH" → "Resource/Shader/Bloom.pixBlurH.cso"

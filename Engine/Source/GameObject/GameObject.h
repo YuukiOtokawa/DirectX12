@@ -17,6 +17,8 @@ namespace EngineCore::General {
 		bool m_IsStarted = false;
 
 		bool m_IsActive = true;
+		// true の場合、シーン保存の対象外かつシーン切替時に破棄されない（EditorCamera 等）
+		bool m_IsPersistent = false;
         std::string m_Name = "object";
     
 		std::vector<std::unique_ptr<Component>> m_Components;
@@ -49,6 +51,8 @@ namespace EngineCore::General {
 
 		bool IsActive() const { return m_IsActive; }
 		void SetActive(bool active) { m_IsActive = active; }
+		bool IsPersistent() const { return m_IsPersistent; }
+		void SetPersistent(bool persistent) { m_IsPersistent = persistent; }
 		std::string GetName() const { return m_Name; }
 		void SetName(const std::string& name);	
 

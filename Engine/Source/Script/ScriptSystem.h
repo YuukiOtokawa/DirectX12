@@ -100,6 +100,10 @@ namespace EngineCore::Script {
 
 		// インスタンスを作って Awake を呼ぶ。失敗したら 0
 		InstanceHandle CreateInstance(const std::string& className, General::GameObject* owner);
+		// シーン読み込み中など、プロパティ復元後にまとめて Awake を呼びたいときに true にする
+		void SetDeferAwake(bool defer);
+		bool IsDeferAwake() const;
+		void CallAwake(InstanceHandle handle);
 		// インスタンスを捨てる（コールバックは呼ばない）
 		void DestroyInstance(InstanceHandle handle);
 

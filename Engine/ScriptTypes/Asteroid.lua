@@ -236,6 +236,24 @@ function Log.Warning(...) end
 ---@param ... any
 function Log.Error(...) end
 
+-- ============================================================================
+-- シーン
+-- ============================================================================
+
+---シーンの切り替え・情報取得
+---@class SceneNamespace
+Scene = {}
+
+---次のフレーム境界で指定したシーンへ切り替える。
+---Assets/Scenes/ 基準の名前（拡張子 .scene.yaml は省略可、サブフォルダ指定も可）。
+---例: Scene.Load("Stage1")
+---@param sceneName string
+function Scene.Load(sceneName) end
+
+---現在開いているシーンの名前（拡張子なし）。未保存シーンなら ""
+---@return string
+function Scene.GetCurrentName() end
+
 -- 標準ライブラリについて:
 --   開いているのは base / table / string / math / utf8 / coroutine だけ。io / os / package / debug は使えない（.luarc.json で補完からも外している）
 --   base の load / loadfile / dofile は消してある（ファイルやバイトコードを読めないようにするため）

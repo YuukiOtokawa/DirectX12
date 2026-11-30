@@ -50,6 +50,11 @@ function Rotator:Update(dt)
         Log.Info(self.label, "elapsed", self.elapsed)
     end
 
+    if self.elapsed > 5 then
+        Scene.Load("Main")
+        Log.Info("Main Loaded")
+    end
+
     -- Space を押すと止まる（Game View にフォーカスがあるときだけ入力が届く）
     if Input.GetKeyDown("Space") then
         self.spinning = false

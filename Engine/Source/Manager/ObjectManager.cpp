@@ -1,5 +1,7 @@
 #include "ObjectManager.h"
 
+#include <algorithm>
+
 #include "Object.h"
 #include "GameObject/GameObject.h"
 #include "Engine/Source/Component/Component.h"
@@ -98,6 +100,49 @@ namespace EngineCore::Manager {
 		ids.swap(m_PendingRemoveIDs);
 		for (auto id : ids) {
 			RemoveObject(id);
+		}
+	}
+
+	void ObjectManager::ClearSceneObjects() {
+		// まず破棄対象の ID を集める（OnBeforeDestroy 中に新規生成された非永続オブジェクトも漏れないようループする）
+		std::vector<uint64_t> toRemove;
+		for (const auto& entry : m_Objects) {
+			if (entry.object && !entry.object->IsPersistent()) {
+				toRemove.push_back(entry.object->GetID());
+			}
+		}
+
+		// 削除予約のうち非永続のものを先に消しておく
+		m_PendingRemoveIDs.erase(
+			std::remove_if(m_PendingRemoveIDs.begin(), m_PendingRemoveIDs.end(), [this](uint64_t id) {
+				auto* obj = FindObject(id);
+				return !obj || !obj->IsPersistent();
+			}),
+			m_PendingRemoveIDs.end());
+
+		if (toRemove.empty()) {
+			return;
+		}
+
+		// GPU が頂点バッファやテクスチャを参照し終えるのを待ってから破棄する
+		if (auto* renderManager = EngineCore::Render::RenderManager::GetInstance()) {
+			renderManager->WaitGPU();
+		}
+
+		for (uint64_t id : toRemove) {
+			RemoveObject(id);
+		}
+
+		// OnBeforeDestroy 中に新たに作られた非永続オブジェクトがあれば追加で破棄する
+		for (size_t i = 0; i < m_Objects.size(); ++i) {
+			if (m_Objects[i].object && !m_Objects[i].object->IsPersistent()) {
+				if (m_SelectedObject == m_Objects[i].object.get()) {
+					m_SelectedObject = nullptr;
+				}
+				m_Objects[i].object.reset();
+				m_Objects[i].generation++;
+				m_FreeEntries.push_back(static_cast<Index>(i));
+			}
 		}
 	}
 

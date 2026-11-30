@@ -65,6 +65,45 @@ void EngineCore::General::MeshFilter::LoadModel(const std::string& filePath) {
 	SetVertexData(vertexData);
 }
 
+void EngineCore::General::MeshFilter::LoadBuiltinPlane(const std::vector<std::string>& texturePaths) {
+	std::vector<EngineCore::Render::Types::VERTEX> vertices = {
+		{ Vector3(-0.5f, 0.0f,  0.5f), Vector3(0.0f, 1.0f, 0.0f), Vector2(0.0f, 0.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f) },
+		{ Vector3( 0.5f, 0.0f,  0.5f), Vector3(0.0f, 1.0f, 0.0f), Vector2(1.0f, 0.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f) },
+		{ Vector3(-0.5f, 0.0f, -0.5f), Vector3(0.0f, 1.0f, 0.0f), Vector2(0.0f, 1.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f) },
+		{ Vector3( 0.5f, 0.0f, -0.5f), Vector3(0.0f, 1.0f, 0.0f), Vector2(1.0f, 1.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f) }
+	};
+	std::vector<unsigned int> indices = {
+		0, 1, 2,
+		2, 1, 3
+	};
+
+	auto* vertexData = new VertexData();
+	vertexData->SetFilePath("builtin:Plane");
+	vertexData->SetVertices(vertices);
+	vertexData->SetIndices(indices);
+	vertexData->SetPrimitiveTopology(EngineCore::Render::PrimitiveTopology::TriangleList);
+
+	if (auto* renderManager = EngineCore::Render::RenderManager::GetInstance()) {
+		std::vector<std::unique_ptr<EngineCore::Render::Types::TEXTURE>> textures;
+		for (const auto& texPath : texturePaths) {
+			if (texPath.empty()) continue;
+			auto texture = renderManager->LoadTexture(texPath.c_str());
+			if (texture) {
+				textures.push_back(std::move(texture));
+			}
+		}
+		if (!textures.empty()) {
+			vertexData->SetTextures(std::move(textures));
+		}
+	}
+
+	if (m_VertexData) {
+		DeferRelease(std::shared_ptr<void>(m_VertexData, [](void* p) { delete static_cast<VertexData*>(p); }));
+		m_VertexData = nullptr;
+	}
+	SetVertexData(vertexData);
+}
+
 void EngineCore::General::MeshFilter::SetVertexData(const char* FilePath, std::vector<EngineCore::Render::Types::VERTEX> vertices, std::vector<unsigned int> indices) {
 	// 古いバッファは GPU が使い終わるまで残す。新しいバッファが作れなければ両方 null のままにし、
 	// 頂点データとの食い違いを避ける（MeshRenderer は頂点バッファが null なら描かない。失敗はログに記録済み）

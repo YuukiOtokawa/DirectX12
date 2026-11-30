@@ -19,6 +19,7 @@
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "Engine/Source/Utility/FrameTime.h"
 #include "Engine/Source/Input/Input.h"
+#include "Engine/Source/Scene/SceneManager.h"
 
 #include <Windows.h>
 
@@ -247,6 +248,18 @@ namespace EngineCore::Script {
 			native.set_function("getMouseDelta", []() {
 				const auto d = Input::GetMouseDelta();
 				return Vector3(d.x, d.y, 0.0f);
+			});
+
+			native.set_function("loadScene", [](const std::string& sceneName) {
+				if (auto* sceneManager = Scene::SceneManager::GetInstance()) {
+					sceneManager->RequestLoadScene(sceneName);
+				}
+			});
+			native.set_function("getCurrentSceneName", []() {
+				if (auto* sceneManager = Scene::SceneManager::GetInstance()) {
+					return sceneManager->GetCurrentSceneName();
+				}
+				return std::string();
 			});
 
 			return native;
