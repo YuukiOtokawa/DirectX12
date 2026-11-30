@@ -74,6 +74,7 @@
   <ItemGroup>
     <ClCompile Include="Source\Component\Polygon\MeshField.cpp" />
     <ClCompile Include="Source\Component\Camera\Camera.cpp" />
+    <ClCompile Include="Source\Component\Polygon\MeshWater.cpp" />
     <ClCompile Include="Source\Component\PostProcessComponent.cpp" />
     <ClCompile Include="Source\Component\Component.cpp" />
     <ClCompile Include="Source\Component\Polygon\MeshFilter.cpp" />
@@ -115,6 +116,7 @@
   <ItemGroup>
     <ClInclude Include="Source\Component\Polygon\MeshField.h" />
     <ClInclude Include="Source\Component\Camera\Camera.h" />
+    <ClInclude Include="Source\Component\Polygon\MeshWater.h" />
     <ClInclude Include="Source\Component\PostProcessComponent.h" />
     <ClInclude Include="Source\Component\Polygon\MeshFilter.h" />
     <ClInclude Include="Source\Component\Polygon\MeshRenderer.h" />
@@ -177,6 +179,14 @@
     <FxCompile Include="Shader\Field.hlsl">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+    </FxCompile>
+    <FxCompile Include="Shader\Water.hlsl">
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Vertex</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Vertex</ShaderType>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+      <ShaderModel Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">5.0</ShaderModel>
+      <ShaderModel Condition="'$(Configuration)|$(Platform)'=='Release|x64'">5.0</ShaderModel>
     </FxCompile>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

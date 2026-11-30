@@ -62,12 +62,12 @@ float perlinNoise2(in float2 vec) {
 }
 
 // Fractal perlin noise
-float fbm2(in float2 vec, int octave) {
+float fbm2(in float2 vec, in int octave, in float2 offset) {
     float value = 0.0;
     float amplitude = 0.5;
     
     for (int i = 0; i < octave; i++) {
-        value += amplitude * perlinNoise2(vec);
+        value += amplitude * perlinNoise2(vec + offset);
         vec *= 2.0; // x0.5 Texture size per loop
         amplitude *= 0.5;
     }
@@ -135,11 +135,15 @@ float fbm3(in float3 vec, int octave) {
 }
 
 float GetHeight(float2 vec, int octave) {
-    float height = fbm2(vec * 0.001, octave) * 1000.0;
+    float height = fbm2(vec * 0.001, octave, float2(0.0, 0.0)) * 1000.0;
     return height;
 }
 
 float GetFieldHeight(float2 vec, int octave) {
-    float height = fbm2(vec * 0.001, octave) * 1000.0;
+    float height = fbm2(vec * 0.001, octave, float2(0.0, 0.0)) * 1000.0;
+    return height;
+}
+float GetWaterHeight(float2 vec, int octave, float2 offset) {
+    float height = fbm2(vec * 0.001, octave, offset) * 5.0;
     return height;
 }
