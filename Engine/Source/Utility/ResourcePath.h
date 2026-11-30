@@ -39,6 +39,8 @@ namespace EngineCore::ResourcePath {
 	ENGINE_API std::string ToRelativeShaderPath(const std::string& path);
 	// シーン名（"Stage1", "Stages/Stage1", "Stage1.scene.yaml" など）または既存ファイルパスを実際のパスに解決する
 	ENGINE_API std::string ResolveScenePath(const std::string& sceneNameOrPath);
+	// スクリプト用：シーンフォルダ配下のシーン名のみを許可して解決する（".." 等で外に出る場合は空文字を返す）
+	ENGINE_API std::string ResolveScenePathInScenesDir(const std::string& sceneName);
 	// シーンファイルのパスからシーン名（".scene.yaml" や ".yaml" を除いた名前）を取り出す
 	ENGINE_API std::string ExtractSceneName(const std::string& filePath);
 

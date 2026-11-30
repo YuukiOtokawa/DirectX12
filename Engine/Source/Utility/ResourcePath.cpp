@@ -37,6 +37,15 @@ namespace EngineCore::ResourcePath {
 			return ToLowerAscii(value.substr(value.size() - suffix.size())) == ToLowerAscii(suffix);
 		}
 
+		std::filesystem::path PathFromUtf8(const std::string& utf8) {
+			return std::filesystem::path(reinterpret_cast<const char8_t*>(utf8.c_str()));
+		}
+
+		std::string PathToUtf8(const std::filesystem::path& p) {
+			const auto u8 = p.generic_u8string();
+			return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+		}
+
 		// path から、prefixes のいずれかに一致する先頭部分（大文字小文字無視）を取り除く
 		std::string StripKnownPrefix(const std::string& inputPath, std::initializer_list<const char*> prefixes) {
 			if (inputPath.empty()) return "";
@@ -45,13 +54,13 @@ namespace EngineCore::ResourcePath {
 
 			// 絶対パスの場合はカレントディレクトリからの相対パスに変換を試みる
 			std::error_code ec;
-			std::filesystem::path fsPath(normalized);
+			std::filesystem::path fsPath = PathFromUtf8(normalized);
 			if (fsPath.is_absolute()) {
 				std::filesystem::path cwd = std::filesystem::current_path(ec);
 				if (!ec) {
 					std::filesystem::path rel = std::filesystem::relative(fsPath, cwd, ec);
 					if (!ec && !rel.empty()) {
-						const std::string relStr = NormalizeSlashes(rel.generic_string());
+						const std::string relStr = NormalizeSlashes(PathToUtf8(rel));
 						if (relStr.rfind("..", 0) != 0) {
 							normalized = relStr;
 						}
@@ -107,7 +116,7 @@ namespace EngineCore::ResourcePath {
 
 		std::error_code ec;
 		// そのまま存在するファイルパスならそれを使う（エディタのファイルダイアログ等）
-		if (std::filesystem::is_regular_file(std::filesystem::path(sceneNameOrPath), ec)) {
+		if (std::filesystem::is_regular_file(PathFromUtf8(sceneNameOrPath), ec)) {
 			return sceneNameOrPath;
 		}
 
@@ -124,6 +133,42 @@ namespace EngineCore::ResourcePath {
 			return Scene(name);
 		}
 		return Scene(name + ".scene.yaml");
+	}
+
+	std::string ResolveScenePathInScenesDir(const std::string& sceneName) {
+		if (sceneName.empty()) return "";
+
+		std::string name = NormalizeSlashes(sceneName);
+		// 絶対パス・ドライブ指定・先頭スラッシュは禁止
+		if (PathFromUtf8(name).is_absolute() || name.find(':') != std::string::npos) {
+			return "";
+		}
+
+		const std::string lower = ToLowerAscii(name);
+		if (lower.rfind("assets/scenes/", 0) == 0) {
+			name = name.substr(std::string("assets/scenes/").size());
+		} else if (lower.rfind("resource/asset/scenes/", 0) == 0) {
+			name = name.substr(std::string("resource/asset/scenes/").size());
+		}
+
+		const std::string candidate = (EndsWithCaseInsensitive(name, ".scene.yaml") || EndsWithCaseInsensitive(name, ".yaml") || EndsWithCaseInsensitive(name, ".yml"))
+			? Scene(name)
+			: Scene(name + ".scene.yaml");
+
+		std::error_code ec;
+		const std::filesystem::path baseDir = std::filesystem::weakly_canonical(PathFromUtf8(Scene("")), ec);
+		if (ec) return "";
+		const std::filesystem::path resolved = std::filesystem::weakly_canonical(PathFromUtf8(candidate), ec);
+		if (ec) return "";
+
+		// resolved が baseDir 配下にあるか検証する（".." トラバーサル防止）
+		const std::filesystem::path rel = std::filesystem::relative(resolved, baseDir, ec);
+		if (ec || rel.empty()) return "";
+		const std::string relStr = NormalizeSlashes(PathToUtf8(rel));
+		if (relStr == ".." || relStr.rfind("../", 0) == 0) {
+			return "";
+		}
+		return candidate;
 	}
 
 	std::string ExtractSceneName(const std::string& filePath) {

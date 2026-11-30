@@ -140,10 +140,13 @@ namespace EngineCore::Scene {
 
 		// --- パス解決ヘルパー ---
 
+		std::filesystem::path PathFromUtf8(const std::string& utf8) {
+			return std::filesystem::path(reinterpret_cast<const char8_t*>(utf8.c_str()));
+		}
+
 		std::string ResolveAssetForLoad(const std::string& storedPath) {
 			if (storedPath.empty()) return "";
-			std::error_code ec;
-			if (std::filesystem::path(storedPath).is_absolute() && std::filesystem::exists(storedPath, ec)) {
+			if (PathFromUtf8(storedPath).is_absolute()) {
 				return storedPath;
 			}
 			return ResourcePath::Asset(storedPath);
@@ -151,8 +154,7 @@ namespace EngineCore::Scene {
 
 		std::string ResolveShaderForLoad(const std::string& storedPath) {
 			if (storedPath.empty()) return "";
-			std::error_code ec;
-			if (std::filesystem::path(storedPath).is_absolute() && std::filesystem::exists(storedPath, ec)) {
+			if (PathFromUtf8(storedPath).is_absolute()) {
 				return storedPath;
 			}
 			return ResourcePath::Shader(storedPath);
@@ -418,6 +420,9 @@ namespace EngineCore::Scene {
 								if (it != runtimeToSceneId.end()) {
 									out << it->second;
 								} else {
+									if (runtimeId != 0) {
+										LogWarning("GameObject property '" + prop.name + "' on '" + script->GetScriptClassName() + "' references an unsaved or persistent object; saved as null");
+									}
 									out << YAML::Null;
 								}
 								break;
@@ -693,53 +698,70 @@ namespace EngineCore::Scene {
 		std::vector<Script::ScriptSystem::InstanceHandle> createdScripts;
 
 		// パス 1: 全オブジェクトとコンポーネントを生成し、基本プロパティを復元する
-		for (const auto& objNode : objectsNode) {
-			if (!objNode.IsMap()) continue;
-
-			General::GameObject* obj = objectManager.CreateObject();
-			if (objNode["name"] && objNode["name"].IsScalar()) {
-				obj->SetName(objNode["name"].as<std::string>());
-			}
-			if (objNode["active"] && objNode["active"].IsScalar()) {
-				obj->SetActive(objNode["active"].as<bool>());
-			}
-			if (objNode["id"] && objNode["id"].IsScalar()) {
-				try {
-					sceneIdToObject[objNode["id"].as<std::uint64_t>()] = obj;
-				} catch (const YAML::Exception&) {
-					LogWarning("Invalid object id in scene YAML on '" + obj->GetName() + "'");
-				}
-			}
-
-			const YAML::Node compsNode = objNode["components"];
-			if (!compsNode || !compsNode.IsSequence()) continue;
-
-			for (const auto& compNode : compsNode) {
-				if (!compNode.IsMap() || !compNode["type"] || !compNode["type"].IsScalar()) {
-					continue;
-				}
-				const std::string typeName = compNode["type"].as<std::string>();
-				auto comp = factory->CreateComponent(typeName);
-				if (!comp) {
-					LogWarning("Unknown component type '" + typeName + "' on '" + obj->GetName() + "' (skipped)");
-					continue;
-				}
-
-				General::Component* rawComp = obj->AddComponent(std::move(comp));
-				if (!rawComp) continue;
+		try {
+			for (const auto& objNode : objectsNode) {
+				if (!objNode.IsMap()) continue;
 
 				try {
-					ApplyComponentProperties(rawComp, compNode, pendingRefs);
-				} catch (const YAML::Exception& e) {
-					LogWarning("Error while reading component '" + typeName + "' on '" + obj->GetName() + "': " + e.what());
-				}
-
-				if (auto* scriptComp = dynamic_cast<Script::ScriptComponent*>(rawComp)) {
-					if (scriptComp->GetInstanceHandle() != 0) {
-						createdScripts.push_back(scriptComp->GetInstanceHandle());
+					General::GameObject* obj = objectManager.CreateObject();
+					if (objNode["name"] && objNode["name"].IsScalar()) {
+						obj->SetName(objNode["name"].as<std::string>());
 					}
+					if (objNode["active"] && objNode["active"].IsScalar()) {
+						try {
+							obj->SetActive(objNode["active"].as<bool>());
+						} catch (const YAML::Exception&) {
+							LogWarning("Invalid 'active' value in scene YAML on '" + obj->GetName() + "' (using default true)");
+						}
+					}
+					if (objNode["id"] && objNode["id"].IsScalar()) {
+						try {
+							const auto sceneId = objNode["id"].as<std::uint64_t>();
+							if (sceneIdToObject.count(sceneId) != 0) {
+								LogWarning("Duplicate object id " + std::to_string(sceneId) + " in scene YAML on '" + obj->GetName() + "'");
+							}
+							sceneIdToObject[sceneId] = obj;
+						} catch (const YAML::Exception&) {
+							LogWarning("Invalid object id in scene YAML on '" + obj->GetName() + "'");
+						}
+					}
+
+					const YAML::Node compsNode = objNode["components"];
+					if (!compsNode || !compsNode.IsSequence()) continue;
+
+					for (const auto& compNode : compsNode) {
+						if (!compNode.IsMap() || !compNode["type"] || !compNode["type"].IsScalar()) {
+							continue;
+						}
+						const std::string typeName = compNode["type"].as<std::string>();
+						auto comp = factory->CreateComponent(typeName);
+						if (!comp) {
+							LogWarning("Unknown component type '" + typeName + "' on '" + obj->GetName() + "' (skipped)");
+							continue;
+						}
+
+						General::Component* rawComp = obj->AddComponent(std::move(comp));
+						if (!rawComp) continue;
+
+						try {
+							ApplyComponentProperties(rawComp, compNode, pendingRefs);
+						} catch (const YAML::Exception& e) {
+							LogWarning("Error while reading component '" + typeName + "' on '" + obj->GetName() + "': " + e.what());
+						}
+
+						if (auto* scriptComp = dynamic_cast<Script::ScriptComponent*>(rawComp)) {
+							if (scriptComp->GetInstanceHandle() != 0) {
+								createdScripts.push_back(scriptComp->GetInstanceHandle());
+							}
+						}
+					}
+				} catch (const YAML::Exception& e) {
+					LogWarning(std::string("Error while reading object entry in scene YAML: ") + e.what());
 				}
 			}
+		} catch (const YAML::Exception& e) {
+			if (outError) *outError = std::string("YAML error while deserializing scene: ") + e.what();
+			return false;
 		}
 
 		// パス 2: Lua スクリプトの GameObject 参照プロパティを解決する

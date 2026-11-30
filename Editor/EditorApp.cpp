@@ -173,7 +173,15 @@ namespace Editor {
 		if (m_IsPlaying) {
 			title += " [Playing]";
 		}
-		SetWindowTextA(m_WindowHandle, title.c_str());
+		// UTF-8 のシーン名を文字化けさせないよう UTF-16 に変換して SetWindowTextW を呼ぶ
+		const int wlen = MultiByteToWideChar(CP_UTF8, 0, title.c_str(), -1, nullptr, 0);
+		if (wlen > 0) {
+			std::wstring wtitle(static_cast<size_t>(wlen - 1), L'\0');
+			MultiByteToWideChar(CP_UTF8, 0, title.c_str(), -1, &wtitle[0], wlen);
+			SetWindowTextW(m_WindowHandle, wtitle.c_str());
+		} else {
+			SetWindowTextA(m_WindowHandle, title.c_str());
+		}
 	}
 
 	void EditorApp::StartPlayMode() {
@@ -194,13 +202,18 @@ namespace Editor {
 
 		auto& sceneManager = m_Engine.GetSceneManager();
 		if (!m_PlaySnapshotYaml.empty()) {
-			sceneManager.DeserializeFromString(m_PlaySnapshotYaml);
-			sceneManager.SetCurrentScenePath(m_PlaySnapshotScenePath);
-			m_PlaySnapshotYaml.clear();
-			m_PlaySnapshotScenePath.clear();
+			std::string error;
+			if (sceneManager.DeserializeFromString(m_PlaySnapshotYaml, &error)) {
+				sceneManager.SetCurrentScenePath(m_PlaySnapshotScenePath);
+				m_PlaySnapshotYaml.clear();
+				m_PlaySnapshotScenePath.clear();
+				EngineCore::Log::Write(EngineCore::Log::Level::Info, "[Editor] Exited Play mode (scene restored).");
+			} else {
+				// 復元に失敗した場合はスナップショットを破棄せず残し、ログへ通知する
+				EngineCore::Log::Write(EngineCore::Log::Level::Error, "[Editor] Failed to restore scene snapshot on Stop: " + error);
+			}
 		}
 		UpdateWindowTitle();
-		EngineCore::Log::Write(EngineCore::Log::Level::Info, "[Editor] Exited Play mode (scene restored).");
 	}
 
 	void EditorApp::HandleNewScene() {
@@ -222,7 +235,7 @@ namespace Editor {
 			{ L"Scene Files (*.scene.yaml;*.yaml)", L"*.scene.yaml;*.yaml" },
 			{ L"All Files (*.*)", L"*.*" }
 		};
-		const std::string path = OpenFileDialog(filters, _countof(filters), L"Assets\\Scenes");
+		const std::string path = OpenFileDialog(filters, _countof(filters), L"Assets\\Scenes", m_WindowHandle);
 		if (path.empty()) {
 			return;
 		}
@@ -257,7 +270,7 @@ namespace Editor {
 			{ L"YAML Files (*.yaml)", L"*.yaml" },
 			{ L"All Files (*.*)", L"*.*" }
 		};
-		std::string path = SaveFileDialog(filters, _countof(filters), L"scene.yaml", L"Main.scene.yaml", L"Assets\\Scenes");
+		std::string path = SaveFileDialog(filters, _countof(filters), L"scene.yaml", L"Main.scene.yaml", L"Assets\\Scenes", m_WindowHandle);
 		if (path.empty()) {
 			return;
 		}

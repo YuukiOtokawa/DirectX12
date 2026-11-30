@@ -129,11 +129,25 @@ namespace EngineCore::Manager {
 			renderManager->WaitGPU();
 		}
 
-		for (uint64_t id : toRemove) {
-			RemoveObject(id);
+		// OnBeforeDestroy の中で新たに作られた非永続オブジェクトも RemoveObject でライフサイクルを揃えて破棄する
+		// 無限生成ループを防ぐため上限回数を設ける
+		constexpr int kMaxPassCount = 8;
+		for (int pass = 0; pass < kMaxPassCount; ++pass) {
+			for (uint64_t id : toRemove) {
+				RemoveObject(id);
+			}
+			toRemove.clear();
+			for (const auto& entry : m_Objects) {
+				if (entry.object && !entry.object->IsPersistent()) {
+					toRemove.push_back(entry.object->GetID());
+				}
+			}
+			if (toRemove.empty()) {
+				break;
+			}
 		}
 
-		// OnBeforeDestroy 中に新たに作られた非永続オブジェクトがあれば追加で破棄する
+		// 上限を超えても残っている場合のみ強制解放する
 		for (size_t i = 0; i < m_Objects.size(); ++i) {
 			if (m_Objects[i].object && !m_Objects[i].object->IsPersistent()) {
 				if (m_SelectedObject == m_Objects[i].object.get()) {

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <Windows.h>
 
 #include "Engine/Source/Scene/SceneSerializer.h"
 #include "Engine/Source/Manager/ObjectManager.h"
@@ -18,8 +19,12 @@ namespace EngineCore::Scene {
 	SceneManager* SceneManager::s_Instance = nullptr;
 
 	namespace {
+		std::filesystem::path PathFromUtf8(const std::string& utf8) {
+			return std::filesystem::path(reinterpret_cast<const char8_t*>(utf8.c_str()));
+		}
+
 		bool ReadTextFile(const std::string& filePath, std::string& outContent, std::string* outError) {
-			std::ifstream ifs(std::filesystem::path(filePath), std::ios::in | std::ios::binary);
+			std::ifstream ifs(PathFromUtf8(filePath), std::ios::in | std::ios::binary);
 			if (!ifs.is_open()) {
 				if (outError) {
 					*outError = "Failed to open scene file: " + filePath;
@@ -32,24 +37,39 @@ namespace EngineCore::Scene {
 			return true;
 		}
 
+		// 一時ファイルに書き出してから置換することで、書き込み途中の異常終了による破損を防ぐ
 		bool WriteTextFile(const std::string& filePath, const std::string& content, std::string* outError) {
 			std::error_code ec;
-			const std::filesystem::path path(filePath);
-			if (path.has_parent_path()) {
-				std::filesystem::create_directories(path.parent_path(), ec);
+			const std::filesystem::path targetPath = PathFromUtf8(filePath);
+			if (targetPath.has_parent_path()) {
+				std::filesystem::create_directories(targetPath.parent_path(), ec);
 			}
-			std::ofstream ofs(path, std::ios::out | std::ios::binary | std::ios::trunc);
-			if (!ofs.is_open()) {
-				if (outError) {
-					*outError = "Failed to write scene file: " + filePath;
+			const std::filesystem::path tempPath = PathFromUtf8(filePath + ".tmp");
+			{
+				std::ofstream ofs(tempPath, std::ios::out | std::ios::binary | std::ios::trunc);
+				if (!ofs.is_open()) {
+					if (outError) {
+						*outError = "Failed to open temporary scene file for write: " + filePath;
+					}
+					return false;
 				}
-				return false;
+				ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
+				ofs.flush();
+				if (!ofs.good()) {
+					if (outError) {
+						*outError = "Failed while writing scene file: " + filePath;
+					}
+					ofs.close();
+					std::filesystem::remove(tempPath, ec);
+					return false;
+				}
 			}
-			ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
-			if (!ofs.good()) {
+
+			if (!MoveFileExW(tempPath.c_str(), targetPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
 				if (outError) {
-					*outError = "Failed while writing scene file: " + filePath;
+					*outError = "Failed to replace scene file: " + filePath;
 				}
+				std::filesystem::remove(tempPath, ec);
 				return false;
 			}
 			return true;
@@ -123,15 +143,25 @@ namespace EngineCore::Scene {
 			return false;
 		}
 
+		// 万一デシリアライズに失敗したとき用のロールバック退避
+		const std::string rollbackYaml = SceneSerializer::SerializeToYaml(*m_ObjectManager, m_CurrentSceneName);
+
 		// 既存シーンの破棄（GPU 完了待ち込み）とポストプロセス状態のクリア
 		m_ObjectManager->ClearSceneObjects();
+		// OnDestroy 内で新たな loadScene が積まれていた場合は破棄する
+		m_PendingSceneLoad.reset();
 		if (auto* renderManager = Render::RenderManager::GetInstance()) {
 			renderManager->ClearPostProcessPasses();
 		}
 
 		std::string parsedName;
 		if (!SceneSerializer::DeserializeFromYaml(yamlText, *m_ObjectManager, &parsedName, &error)) {
-			Log::Write(Log::Level::Error, "[Scene] " + error);
+			Log::Write(Log::Level::Error, "[Scene] " + error + " (rolling back to previous scene)");
+			m_ObjectManager->ClearSceneObjects();
+			if (auto* renderManager = Render::RenderManager::GetInstance()) {
+				renderManager->ClearPostProcessPasses();
+			}
+			SceneSerializer::DeserializeFromYaml(rollbackYaml, *m_ObjectManager, nullptr, nullptr);
 			if (outError) *outError = error;
 			return false;
 		}
@@ -164,8 +194,8 @@ namespace EngineCore::Scene {
 	void SceneManager::NewScene(bool createDefaultObjects) {
 		if (!m_ObjectManager) return;
 
-		m_PendingSceneLoad.reset();
 		m_ObjectManager->ClearSceneObjects();
+		m_PendingSceneLoad.reset();
 		if (auto* renderManager = Render::RenderManager::GetInstance()) {
 			renderManager->ClearPostProcessPasses();
 		}
@@ -202,8 +232,8 @@ namespace EngineCore::Scene {
 			return false;
 		}
 
-		m_PendingSceneLoad.reset();
 		m_ObjectManager->ClearSceneObjects();
+		m_PendingSceneLoad.reset();
 		if (auto* renderManager = Render::RenderManager::GetInstance()) {
 			renderManager->ClearPostProcessPasses();
 		}

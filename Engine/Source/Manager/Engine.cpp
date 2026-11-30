@@ -54,7 +54,8 @@ namespace EngineCore {
 	void Engine::LoadInitialScene() {
 		const std::string defaultScenePath = ResourcePath::Scene("Main.scene.yaml");
 		std::error_code ec;
-		if (std::filesystem::is_regular_file(std::filesystem::path(defaultScenePath), ec)) {
+		const std::filesystem::path fsPath(reinterpret_cast<const char8_t*>(defaultScenePath.c_str()));
+		if (std::filesystem::is_regular_file(fsPath, ec)) {
 			if (m_SceneManager->LoadSceneImmediate(defaultScenePath)) {
 				return;
 			}

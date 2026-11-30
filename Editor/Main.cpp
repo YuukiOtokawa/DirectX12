@@ -5,6 +5,7 @@
 #include "Engine/Source/Render/RenderManager.h"
 #include "Engine/Source/Utility/Log.h"
 #include <exception>
+#include <objbase.h>
 
 #include "Editor/Resource/resource.h"
 
@@ -40,6 +41,20 @@ int APIENTRY wWinMain(  _In_ HINSTANCE hInstance,
 
 	UNREFERENCED_PARAMETER(hPrevInstance);
 	UNREFERENCED_PARAMETER(lpCmdLine);
+
+	// ファイルダイアログ（IFileOpenDialog / IFileSaveDialog）や WIC のため COM を明示的に初期化する
+	struct ComScope {
+		bool initialized = false;
+		ComScope() {
+			const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+			initialized = SUCCEEDED(hr);
+		}
+		~ComScope() {
+			if (initialized) {
+				CoUninitialize();
+			}
+		}
+	} comScope;
 
 
 	g_Instance = hInstance;

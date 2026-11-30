@@ -20,6 +20,9 @@
 #include "Engine/Source/Utility/FrameTime.h"
 #include "Engine/Source/Input/Input.h"
 #include "Engine/Source/Scene/SceneManager.h"
+#include "Engine/Source/Script/ScriptSystem.h"
+#include "Engine/Source/Utility/Log.h"
+#include "Engine/Source/Utility/ResourcePath.h"
 
 #include <Windows.h>
 
@@ -251,8 +254,19 @@ namespace EngineCore::Script {
 			});
 
 			native.set_function("loadScene", [](const std::string& sceneName) {
+				// 編集モード中（Awake 等）からのシーン切替は意図しない遷移になるため無視する
+				auto* scriptSystem = ScriptSystem::GetInstance();
+				if (scriptSystem && !scriptSystem->IsRunning()) {
+					Log::Write(Log::Level::Warning, "[Scene] Scene.Load('" + sceneName + "') ignored while scripts are stopped.");
+					return;
+				}
+				const std::string resolved = ResourcePath::ResolveScenePathInScenesDir(sceneName);
+				if (resolved.empty()) {
+					Log::Write(Log::Level::Error, "[Scene] Invalid scene name (must be inside Scenes folder): " + sceneName);
+					return;
+				}
 				if (auto* sceneManager = Scene::SceneManager::GetInstance()) {
-					sceneManager->RequestLoadScene(sceneName);
+					sceneManager->RequestLoadScene(resolved);
 				}
 			});
 			native.set_function("getCurrentSceneName", []() {

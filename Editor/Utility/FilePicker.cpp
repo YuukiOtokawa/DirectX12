@@ -39,7 +39,7 @@ namespace {
 	}
 }
 
-std::string OpenFileDialog(const COMDLG_FILTERSPEC* pFilterSpecs, UINT filterCount, const wchar_t* initialDir) {
+std::string OpenFileDialog(const COMDLG_FILTERSPEC* pFilterSpecs, UINT filterCount, const wchar_t* initialDir, HWND ownerWindow) {
 	IFileOpenDialog* pDialog = nullptr;
 	auto rs = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pDialog));
 	if (FAILED(rs) || !pDialog) {
@@ -56,7 +56,7 @@ std::string OpenFileDialog(const COMDLG_FILTERSPEC* pFilterSpecs, UINT filterCou
 
 	SetDialogInitialDir(pDialog, initialDir);
 
-	rs = pDialog->Show(nullptr);
+	rs = pDialog->Show(ownerWindow);
 	if (FAILED(rs)) {
 		pDialog->Release();
 		return "";
@@ -79,7 +79,8 @@ std::string SaveFileDialog(
 	UINT filterCount,
 	const wchar_t* defaultExtension,
 	const wchar_t* defaultFileName,
-	const wchar_t* initialDir)
+	const wchar_t* initialDir,
+	HWND ownerWindow)
 {
 	IFileSaveDialog* pDialog = nullptr;
 	auto rs = CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pDialog));
@@ -103,7 +104,7 @@ std::string SaveFileDialog(
 	}
 	SetDialogInitialDir(pDialog, initialDir);
 
-	rs = pDialog->Show(nullptr);
+	rs = pDialog->Show(ownerWindow);
 	if (FAILED(rs)) {
 		pDialog->Release();
 		return "";
