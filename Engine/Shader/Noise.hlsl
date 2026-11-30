@@ -138,3 +138,8 @@ float GetHeight(float2 vec, int octave) {
     float height = fbm2(vec * 0.001, octave) * 1000.0;
     return height;
 }
+
+float GetFieldHeight(float2 vec, int octave) {
+    float height = fbm2(vec * 0.001, octave) * 1000.0;
+    return height;
+}
