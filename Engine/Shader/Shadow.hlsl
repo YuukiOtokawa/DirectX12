@@ -1,4 +1,5 @@
 #include "Common.hlsli"
+#include "Noise.hlsl"
 
 PS_INPUT vtx(VS_INPUT input)
 {
@@ -8,6 +9,8 @@ PS_INPUT vtx(VS_INPUT input)
     float4x4 wvp = mul(World, LightView);
     wvp = mul(wvp, LightProjection);
     output.Position = mul(float4(input.Position, 1.0f), wvp);
+    
+    output.Position.y = GetFieldHeight(input.Position.xz, 5);
 
     // ライト空間のクリップ座標をそのまま渡し、PS側でwで割ってNDC深度にする
     output.WorldPosition = output.Position;
