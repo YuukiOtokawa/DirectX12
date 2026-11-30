@@ -73,14 +73,10 @@ void MeshRenderer::DrawMesh(const DirectX::XMMATRIX& world, bool bindMaterial) {
 	}
 
 	// Reuse the material constant across consecutive branches of the same tree.
-	if (bindMaterial) {
-		if (renderManager->IsShadowPass() || !m_Material.GetShaderName().empty()) {
-			// cbuffer の大きさが不正なシェーダー（Material::SetShader でログに記録済み）では描かない
-			if (!renderManager->SetConstant(EngineCore::Render::RenderManager::CONSTANT_TYPE::SUBSET, m_Material.GetBufferData(), static_cast<unsigned int>(m_Material.GetBufferSize()))) return;
-		} else {
-			EngineCore::Render::MaterialConstant constData = m_Material.GetConstantData();
-			renderManager->SetConstant(EngineCore::Render::RenderManager::CONSTANT_TYPE::SUBSET, &constData, sizeof(EngineCore::Render::MaterialConstant));
-		}
+	// 大きさ0（b3 を宣言しないシェーダー）は b3 を触らない。シェーダーが b3 を読まないので、前の描画のバインドが残っていてよい
+	if (bindMaterial && m_Material.GetBufferSize() > 0) {
+		// cbuffer の大きさが不正なシェーダー（Material::SetShader でログに記録済み）では描かない
+		if (!renderManager->SetConstant(EngineCore::Render::RenderManager::CONSTANT_TYPE::SUBSET, m_Material.GetBufferData(), static_cast<unsigned int>(m_Material.GetBufferSize()))) return;
 	}
 
 	// Bind Material Textures

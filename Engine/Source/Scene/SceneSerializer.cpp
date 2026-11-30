@@ -168,54 +168,45 @@ namespace EngineCore::Scene {
 				? renderManager->GetShaderMetadata(mat.GetShaderName())
 				: nullptr;
 
-			if (meta) {
-				if (!meta->properties.empty()) {
-					out << YAML::Key << "properties" << YAML::Value << YAML::BeginMap;
-					for (const auto& prop : meta->properties) {
-						out << YAML::Key << prop.name << YAML::Value;
-						if (prop.type == "float") {
-							out << mat.GetFloat(prop.name);
-						} else if (prop.type == "float2") {
-							const Vector4 v = mat.GetVector(prop.name);
-							EmitVector2(out, Vector2(v.x, v.y));
-						} else if (prop.type == "float3") {
-							const Vector4 v = mat.GetVector(prop.name);
-							EmitVector3(out, Vector3(v.x, v.y, v.z));
-						} else {
-							EmitVector4(out, mat.GetVector(prop.name));
+			// 値はマテリアル自身のレイアウトで書く（バッファと必ず一致する）
+			if (const auto& properties = mat.GetProperties(); !properties.empty()) {
+				out << YAML::Key << "properties" << YAML::Value << YAML::BeginMap;
+				for (const auto& prop : properties) {
+					out << YAML::Key << prop.name << YAML::Value;
+					if (prop.type == "float") {
+						out << mat.GetFloat(prop.name);
+					} else if (prop.type == "float2") {
+						const Vector4 v = mat.GetVector(prop.name);
+						EmitVector2(out, Vector2(v.x, v.y));
+					} else if (prop.type == "float3") {
+						const Vector4 v = mat.GetVector(prop.name);
+						EmitVector3(out, Vector3(v.x, v.y, v.z));
+					} else {
+						EmitVector4(out, mat.GetVector(prop.name));
+					}
+				}
+				out << YAML::EndMap;
+			}
+
+			if (meta && !meta->textures.empty()) {
+				bool hasAnyTexture = false;
+				for (const auto& tex : meta->textures) {
+					const auto* t = mat.GetTexture(tex.name);
+					if (t && !t->FilePath.empty()) {
+						hasAnyTexture = true;
+						break;
+					}
+				}
+				if (hasAnyTexture) {
+					out << YAML::Key << "textures" << YAML::Value << YAML::BeginMap;
+					for (const auto& tex : meta->textures) {
+						const auto* t = mat.GetTexture(tex.name);
+						if (t && !t->FilePath.empty()) {
+							out << YAML::Key << tex.name << YAML::Value << ResourcePath::ToRelativeAssetPath(t->FilePath);
 						}
 					}
 					out << YAML::EndMap;
 				}
-
-				if (!meta->textures.empty()) {
-					bool hasAnyTexture = false;
-					for (const auto& tex : meta->textures) {
-						const auto* t = mat.GetTexture(tex.name);
-						if (t && !t->FilePath.empty()) {
-							hasAnyTexture = true;
-							break;
-						}
-					}
-					if (hasAnyTexture) {
-						out << YAML::Key << "textures" << YAML::Value << YAML::BeginMap;
-						for (const auto& tex : meta->textures) {
-							const auto* t = mat.GetTexture(tex.name);
-							if (t && !t->FilePath.empty()) {
-								out << YAML::Key << tex.name << YAML::Value << ResourcePath::ToRelativeAssetPath(t->FilePath);
-							}
-						}
-						out << YAML::EndMap;
-					}
-				}
-			} else {
-				// レガシープロパティ
-				out << YAML::Key << "baseColor" << YAML::Value; EmitVector4(out, mat.GetBaseColor());
-				out << YAML::Key << "emissionColor" << YAML::Value; EmitVector4(out, mat.GetEmissionColor());
-				out << YAML::Key << "metallic" << YAML::Value << mat.GetMetallic();
-				out << YAML::Key << "specular" << YAML::Value << mat.GetSpecular();
-				out << YAML::Key << "roughness" << YAML::Value << mat.GetRoughness();
-				out << YAML::Key << "normalWeight" << YAML::Value << mat.GetNormalWeight();
 			}
 		}
 
@@ -239,43 +230,50 @@ namespace EngineCore::Scene {
 				? renderManager->GetShaderMetadata(mat.GetShaderName())
 				: nullptr;
 
-			if (meta) {
-				if (const YAML::Node propsNode = node["properties"]; propsNode && propsNode.IsMap()) {
-					for (const auto& prop : meta->properties) {
-						const YAML::Node valNode = propsNode[prop.name];
-						if (!valNode) continue;
-						try {
-							if (prop.type == "float") {
-								mat.SetFloat(prop.name, valNode.as<float>());
-							} else {
-								Vector4 v;
-								if (ReadVector4(valNode, v)) {
-									mat.SetVector(prop.name, v);
-								}
-							}
-						} catch (const YAML::Exception&) {
-							LogWarning("Invalid material property value for '" + prop.name + "'");
+			// シェーダーに無い名前は読まない（Unlit に保存されていた標準の値など）。次に保存すると消える
+			auto readProperty = [&mat](const Render::ShaderProperty& prop, const YAML::Node& valNode) {
+				try {
+					if (prop.type == "float") {
+						mat.SetFloat(prop.name, valNode.as<float>());
+					} else {
+						Vector4 v;
+						if (ReadVector4(valNode, v)) {
+							mat.SetVector(prop.name, v);
 						}
 					}
+				} catch (const YAML::Exception&) {
+					LogWarning("Invalid material property value for '" + prop.name + "'");
 				}
-				if (const YAML::Node texsNode = node["textures"]; texsNode && texsNode.IsMap() && renderManager) {
-					for (const auto& tex : meta->textures) {
-						const YAML::Node pathNode = texsNode[tex.name];
-						if (!pathNode || !pathNode.IsScalar()) continue;
-						const std::string resolved = ResolveAssetForLoad(pathNode.as<std::string>());
-						if (auto loaded = renderManager->LoadTexture(resolved.c_str())) {
-							mat.SetTexture(tex.name, std::move(loaded));
-						}
-					}
+			};
+
+			if (const YAML::Node propsNode = node["properties"]; propsNode && propsNode.IsMap()) {
+				for (const auto& prop : mat.GetProperties()) {
+					if (const YAML::Node valNode = propsNode[prop.name]) readProperty(prop, valNode);
 				}
 			} else {
-				Vector4 v;
-				if (ReadVector4(node["baseColor"], v)) mat.SetBaseColor(v);
-				if (ReadVector4(node["emissionColor"], v)) mat.SetEmissionColor(v);
-				if (node["metallic"]) mat.SetMetallic(node["metallic"].as<float>());
-				if (node["specular"]) mat.SetSpecular(node["specular"].as<float>());
-				if (node["roughness"]) mat.SetRoughness(node["roughness"].as<float>());
-				if (node["normalWeight"]) mat.SetNormalWeight(node["normalWeight"].as<float>());
+				// 旧形式（メタデータが無いときに個別キーで保存していたもの）。標準の名前に読み替える
+				static const std::pair<const char*, const char*> kLegacyKeys[] = {
+					{ "baseColor", "BaseColor" }, { "emissionColor", "EmissionColor" }, { "metallic", "Metallic" },
+					{ "specular", "Specular" }, { "roughness", "Roughness" }, { "normalWeight", "NormalWeight" },
+				};
+				for (const auto& [key, name] : kLegacyKeys) {
+					const YAML::Node valNode = node[key];
+					if (!valNode) continue;
+					for (const auto& prop : mat.GetProperties()) {
+						if (prop.name == name) { readProperty(prop, valNode); break; }
+					}
+				}
+			}
+
+			if (const YAML::Node texsNode = node["textures"]; meta && texsNode && texsNode.IsMap() && renderManager) {
+				for (const auto& tex : meta->textures) {
+					const YAML::Node pathNode = texsNode[tex.name];
+					if (!pathNode || !pathNode.IsScalar()) continue;
+					const std::string resolved = ResolveAssetForLoad(pathNode.as<std::string>());
+					if (auto loaded = renderManager->LoadTexture(resolved.c_str())) {
+						mat.SetTexture(tex.name, std::move(loaded));
+					}
+				}
 			}
 		}
 

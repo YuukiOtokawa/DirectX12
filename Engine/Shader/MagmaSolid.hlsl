@@ -3,7 +3,6 @@
 //   - 3D Voronoi の F2-F1 で岩盤の割れ目を作り、割れ目を HDR で発光させる（Bloom 前提）
 //   - 高さを画面空間微分で法線に反映し、法線マップなしで岩の凹凸を出す
 // オブジェクト空間座標で評価するので、物体を動かしても模様は物体に貼り付いたまま。
-#define CUSTOM_MATERIAL_CBUFFER
 #include "Common.hlsli"
 #include "Noise.hlsl"
 

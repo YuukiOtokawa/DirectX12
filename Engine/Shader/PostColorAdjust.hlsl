@@ -1,6 +1,5 @@
 // Unity風 per-pass プロパティを持つポストプロセスのデモ／検証用シェーダ。
-// Common.hlsli の共有マテリアル定義を無効化し、独自の cbuffer を register(b3) に定義する。
-#define CUSTOM_MATERIAL_CBUFFER
+// 独自の cbuffer を register(b3) に定義する。
 #include "Common.hlsli"
 
 // HLSL の明示的 cbuffer メンバは初期化子(= 値)を書けないため、

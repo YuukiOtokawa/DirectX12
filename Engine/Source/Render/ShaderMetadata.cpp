@@ -7,8 +7,59 @@
 #include <sstream>
 #include <regex>
 #include <iostream>
+#include <filesystem>
+#include <set>
 
 namespace EngineCore::Render {
+
+    // "#include "..."" を再帰的に展開したテキストを返す。読めなければ opened = false。
+    // 探し方は D3D_COMPILE_STANDARD_FILE_INCLUDE と同じく「include を書いたファイルのフォルダから見たパス」。
+    // 同じファイルは1回だけ展開する（include guard の代わり）。読めない include はそのまま残す
+    static std::string ExpandIncludes(const std::filesystem::path& file, std::set<std::string>& visited, bool& opened) {
+        opened = false;
+        std::error_code ec;
+        std::filesystem::path normalized = std::filesystem::weakly_canonical(file, ec);
+        if (ec) normalized = file.lexically_normal();
+        if (!visited.insert(normalized.string()).second) {
+            opened = true;
+            return "";
+        }
+
+        std::ifstream in(file);
+        if (!in.is_open()) return "";
+        opened = true;
+
+        std::string result;
+        std::string line;
+        while (std::getline(in, line)) {
+            // 行頭の空白、'#'、空白、"include"、空白、'"' の順に読む。// コメント内の #include は対象外
+            size_t p = line.find_first_not_of(" \t");
+            std::string includeName;
+            if (p != std::string::npos && line[p] == '#') {
+                p = line.find_first_not_of(" \t", p + 1);
+                if (p != std::string::npos && line.compare(p, 7, "include") == 0) {
+                    p = line.find_first_not_of(" \t", p + 7);
+                    if (p != std::string::npos && line[p] == '"') {
+                        size_t end = line.find('"', p + 1);
+                        if (end != std::string::npos) includeName = line.substr(p + 1, end - p - 1);
+                    }
+                }
+            }
+
+            if (!includeName.empty()) {
+                bool childOpened = false;
+                std::string child = ExpandIncludes(file.parent_path() / includeName, visited, childOpened);
+                if (childOpened) {
+                    result += child;
+                    result += "\n";
+                    continue;
+                }
+            }
+            result += line;
+            result += "\n";
+        }
+        return result;
+    }
 
     static size_t GetTypeSize(const std::string& type) {
         if (type == "float") return 4;
@@ -142,26 +193,19 @@ namespace EngineCore::Render {
             metadata.shaderName = metadata.shaderName.substr(0, lastDot);
         }
 
-        std::ifstream file(filePath);
-        if (!file.is_open()) {
-            // Fallback default metadata (legacy MaterialConstant layout)
-            metadata.properties = {
-                {"BaseColor", "float4", 0, 16, Vector4(1,1,1,1)},
-                {"EmissionColor", "float4", 16, 16, Vector4(0,0,0,1)},
-                {"Metallic", "float", 32, 4, Vector4(0,0,0,0)},
-                {"Specular", "float", 36, 4, Vector4(0.5f,0,0,0)},
-                {"Roughness", "float", 40, 4, Vector4(0.5f,0,0,0)},
-                {"NormalWeight", "float", 44, 4, Vector4(1,0,0,0)}
-            };
-            metadata.totalSize = 48; // 3 * 16 bytes
+        // include 先（StandardMaterial.hlsli など）の cbuffer・テクスチャも対象にするため、展開してから解析する
+        std::set<std::string> visited;
+        bool opened = false;
+        std::string content = ExpandIncludes(std::filesystem::path(filePath), visited, opened);
+        if (!opened) {
+            // プロパティ無し・大きさ0。PSO の作成も失敗するので、このシェーダーの物体は描かれない
+            Log::Write(Log::Level::Warning, "Failed to open shader for metadata: " + filePath);
             return metadata;
         }
 
-        std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        file.close();
-
         // 1. Search for cbuffer
         // Target: cbuffer register(b3) OR with name containing "Material"/"Subset"
+        // 見つからなければマテリアルの値なし（プロパティ0個・大きさ0）。テクスチャの解析は続ける
         std::regex cbufferRegex(R"(cbuffer\s+(\w+)\s*(?::\s*register\s*\(\s*b3\s*\))?\s*\{([^}]+)\})");
         std::smatch match;
         
@@ -182,38 +226,7 @@ namespace EngineCore::Render {
             searchString = match.suffix().str();
         }
 
-        // 2. If cbuffer body not found in shader, check Common.hlsli if included
-        if (cbufferContent.empty()) {
-            std::string commonPath = EngineCore::ResourcePath::Shader("Common.hlsli");
-            if (lastSlash != std::string::npos) {
-                commonPath = filePath.substr(0, lastSlash + 1) + "Common.hlsli";
-            }
-            std::ifstream commonFile(commonPath);
-            if (commonFile.is_open()) {
-                std::string commonContent((std::istreambuf_iterator<char>(commonFile)), std::istreambuf_iterator<char>());
-                commonFile.close();
-                searchString = commonContent;
-                if (std::regex_search(searchString, match, cbufferRegex)) {
-                    cbufferContent = match[2].str();
-                }
-            }
-        }
-
-        // If still empty, use default legacy fallback
-        if (cbufferContent.empty()) {
-            metadata.properties = {
-                {"BaseColor", "float4", 0, 16, Vector4(1,1,1,1)},
-                {"EmissionColor", "float4", 16, 16, Vector4(0,0,0,1)},
-                {"Metallic", "float", 32, 4, Vector4(0,0,0,0)},
-                {"Specular", "float", 36, 4, Vector4(0.5f,0,0,0)},
-                {"Roughness", "float", 40, 4, Vector4(0.5f,0,0,0)},
-                {"NormalWeight", "float", 44, 4, Vector4(1,0,0,0)}
-            };
-            metadata.totalSize = 48;
-            return metadata;
-        }
-
-        // 3. Extract variables from cbuffer content
+        // 2. Extract variables from cbuffer content（cbuffer が無ければ空のまま）
         //    末尾の行末コメント（// ...）も取り込み、アノテーション解析に使う
         std::regex propRegex(R"((float4|float3|float2|float)\s+(\w+)\s*(?:=\s*([^;]+?))?\s*;[ \t]*(//[^\r\n]*)?)");
         auto words_begin = std::sregex_iterator(cbufferContent.begin(), cbufferContent.end(), propRegex);
@@ -224,9 +237,6 @@ namespace EngineCore::Render {
             ShaderProperty prop;
             prop.type = m[1].str();
             prop.name = m[2].str();
-
-            // Skip structural declarations
-            if (prop.name == "MATERIAL" || prop.name == "Material") continue;
 
             std::string defValStr = m[3].str();
             prop.size = GetTypeSize(prop.type);
@@ -243,7 +253,7 @@ namespace EngineCore::Render {
             metadata.properties.push_back(prop);
         }
 
-        // 4. Align variables according to HLSL Cbuffer packing rules
+        // 3. Align variables according to HLSL Cbuffer packing rules
         size_t curr_offset = 0;
         for (auto& prop : metadata.properties) {
             size_t size = prop.size;
@@ -257,7 +267,7 @@ namespace EngineCore::Render {
         }
         metadata.totalSize = ((curr_offset + 15) / 16) * 16;
 
-        // 5. テクスチャプロパティ（register space1 のみ。space0はエンジン予約なので対象外）
+        // 4. テクスチャプロパティ（register space1 のみ。space0はエンジン予約なので対象外）
         {
             std::regex texRegex(R"(Texture2D(?:<[^>]*>)?\s+(\w+)\s*:\s*register\s*\(\s*t(\d+)\s*,\s*space(\d+)\s*\)\s*;[ \t]*(//[^\r\n]*)?)");
             auto tb = std::sregex_iterator(content.begin(), content.end(), texRegex);

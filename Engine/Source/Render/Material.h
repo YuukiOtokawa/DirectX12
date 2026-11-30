@@ -5,6 +5,7 @@
 #include <memory>
 #include <unordered_map>
 #include "Engine/Public/EngineAPI.h"
+#include "ShaderMetadata.h"
 
 namespace EngineCore::Render {
 
@@ -26,36 +27,23 @@ namespace EngineCore::Render {
         struct TEXTURE;
     }
 
-    // シェーダー定数バッファ用およびファイルIO用のPOD構造体
-    struct MaterialConstant
-    {
-        Vector4     BaseColor = {1, 1, 1, 1};
-        Vector4     EmissionColor = {0, 0, 0, 1};
-        float       Metallic;
-        float       Specular;
-        float       Roughness;
-        float       NormalWeight; // HLSL 側とのアライメント統一用
-    };
-
+    // マテリアルの値はシェーダーの b3 cbuffer の宣言で決まる（エンジンは固定の構造体を持たない）。
+    // 値はシェーダーメタデータのレイアウトに従ってプロパティバッファに置き、名前で読み書きする。
+    // 標準のPBRの値（BaseColor など）は Engine/Shader/StandardMaterial.hlsli を参照
     class ENGINE_API Material
     {
     private:
         std::string m_Name;
         std::string m_ShaderName;
         std::string m_ShaderFilePath;
-        RenderPassType m_RenderPassType;
+        RenderPassType m_RenderPassType = RenderPassType::DeferredOpaque;
         CullMode m_CullMode = CullMode::Back;
 
-        // 互換用メンバ（同期される）
-        Vector4     m_BaseColor;
-        Vector4     m_EmissionColor;
-        float       m_Metallic;
-        float       m_Specular;
-        float       m_Roughness;
-        float       m_NormalWeight;
-
-        // 動的プロパティバッファ
+        // b3 に送るプロパティバッファと、それを作ったときのレイアウト。b3 の無いシェーダーでは両方空。
+        // RenderManager のメタデータは PSO を作るたびに読み直されて差し替わるので、
+        // バッファと必ず一致するようにレイアウトを自分で持つ
         std::vector<uint8_t> m_PropertyBuffer;
+        std::vector<ShaderProperty> m_Properties;
         std::shared_ptr<EngineCore::Render::Types::TEXTURE> m_TextureBaseColor;
 
         // 動的テクスチャ（register space1）
@@ -66,33 +54,14 @@ namespace EngineCore::Render {
         void ApplyTextureSlots();    // メタデータに従い全スロットを反映
 
     public:
+        // 既定のシェーダーは Geometry.hlsl
         Material();
         Material(const std::string& name);
-        Material(const MaterialConstant& constantData);
         ~Material();
 
         const std::string& GetName() const { return m_Name; }
         void SetName(const std::string& name) { m_Name = name; }
 
-        const Vector4& GetBaseColor() const { return m_BaseColor; }
-        void SetBaseColor(const Vector4& color);
-
-        const Vector4& GetEmissionColor() const { return m_EmissionColor; }
-        void SetEmissionColor(const Vector4& color);
-
-        float GetMetallic() const { return m_Metallic; }
-        void SetMetallic(float metallic);
-
-        float GetSpecular() const { return m_Specular; }
-        void SetSpecular(float specular);
-
-        float GetRoughness() const { return m_Roughness; }
-        void SetRoughness(float roughness);
-
-        float GetNormalWeight() const { return m_NormalWeight; }
-        void SetNormalWeight(float weight);
-
-        // 新規追加 API
         RenderPassType GetRenderPassType() const { return m_RenderPassType; }
         void SetRenderPassType(RenderPassType type) { m_RenderPassType = type; }
 
@@ -100,15 +69,20 @@ namespace EngineCore::Render {
         CullMode GetCullMode() const { return m_CullMode; }
         void SetCullMode(CullMode mode) { m_CullMode = mode; }
 
+        // プロパティバッファを新しいシェーダーのレイアウトで作り直す。
+        // 前のレイアウトと名前・型が同じプロパティは値を引き継ぎ、それ以外は [Default] の値になる
+        // （同じシェーダーを選び直したときも、cbuffer の並びが変わっていれば正しく引き継ぐ）
         void SetShader(const std::string& shaderName);
         const std::string& GetShaderName() const { return m_ShaderName; }
-        
+
         // パスを設定し、ファイル名(拡張子なし)をシェーダー名として SetShader する
         void SetShaderFile(const std::string& path);
         const std::string& GetShaderFilePath() const { return m_ShaderFilePath; }
 
         const void* GetBufferData() const { return m_PropertyBuffer.data(); }
         size_t GetBufferSize() const { return m_PropertyBuffer.size(); }
+        // バッファのレイアウト（SetShader した時点のシェーダーメタデータの properties）
+        const std::vector<ShaderProperty>& GetProperties() const { return m_Properties; }
 
         void SetTextureBaseColor(std::shared_ptr<EngineCore::Render::Types::TEXTURE> texture);
         const EngineCore::Render::Types::TEXTURE* GetTextureBaseColor() const;
@@ -119,16 +93,10 @@ namespace EngineCore::Render {
         bool HasTextureBlock() const { return m_TextureBlock != nullptr; }
         unsigned int GetTextureBlock() const { return m_TextureBlock ? *m_TextureBlock : 0; }
 
+        // シェーダーに無い名前・型の Set は何もしない。Get は 0 を返す
         void SetFloat(const std::string& name, float value);
         float GetFloat(const std::string& name) const;
         void SetVector(const std::string& name, const Vector4& value);
         Vector4 GetVector(const std::string& name) const;
-
-        void UpdateBufferFromLegacyMembers();
-        void UpdateLegacyMembersFromBuffer();
-
-        // 定数バッファ用の構造体に変換
-        MaterialConstant GetConstantData() const;
-        void SetFromConstant(const MaterialConstant& data);
     };
 }

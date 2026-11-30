@@ -1,4 +1,3 @@
-#define CUSTOM_MATERIAL_CBUFFER
 #include "Common.hlsli"
 
 //==================================================

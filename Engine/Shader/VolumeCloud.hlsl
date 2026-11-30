@@ -11,7 +11,6 @@
 //   - Cull Mode  : None（表面と裏面の両方を描き、カメラが箱の外なら表面、中なら裏面だけを使う）
 //   - Cast Shadows: オフ（オンだと箱の形の影が落ちる）
 //   - メッシュは箱型。オブジェクト空間で中心が原点、半分の大きさが Bounds Extent になるもの
-#define CUSTOM_MATERIAL_CBUFFER
 #include "Common.hlsli"
 #include "Noise.hlsl" // Noise Mode = 0 のとき perlinNoise3 を使う（比べる用）
 

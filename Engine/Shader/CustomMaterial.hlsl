@@ -1,6 +1,5 @@
 // Unity風 per-shader マテリアルプロパティのデモ／検証用シェーダ。
-// Common.hlsli の共有マテリアル定義を無効化し、独自の cbuffer を register(b3) に定義する。
-#define CUSTOM_MATERIAL_CBUFFER
+// 標準の StandardMaterial.hlsli は使わず、独自の cbuffer を register(b3) に定義する。
 #include "Common.hlsli"
 
 // 各フィールドの行末コメントが Inspector のUIに反映される:

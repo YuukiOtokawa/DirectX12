@@ -1,117 +1,99 @@
 #include "Material.h"
 #include "RenderManager.h"
 #include "Engine/Source/Utility/Log.h"
+#include "Engine/Source/Utility/ResourcePath.h"
 #include <filesystem>
+#include <cstring>
 
 namespace EngineCore::Render {
 
-    Material::Material()
-        : m_Name("")
-        , m_ShaderName("")
-        , m_ShaderFilePath("")
-        , m_RenderPassType(RenderPassType::DeferredOpaque)
-        , m_BaseColor(1.0f, 1.0f, 1.0f, 1.0f)
-        , m_EmissionColor(0.0f, 0.0f, 0.0f, 1.0f)
-        , m_Metallic(0.0f)
-        , m_Specular(0.5f)
-        , m_Roughness(0.5f)
-        , m_NormalWeight(1.0f)
-    {
-        m_PropertyBuffer.resize(sizeof(MaterialConstant));
-        UpdateBufferFromLegacyMembers();
+    namespace {
+        // シェーダー未設定・メタデータ未登録なら nullptr
+        const ShaderMetadata* FindMetadata(const std::string& shaderName) {
+            if (shaderName.empty()) return nullptr;
+            auto renderManager = RenderManager::GetInstance();
+            return renderManager ? renderManager->GetShaderMetadata(shaderName) : nullptr;
+        }
+
+        bool IsVectorType(const std::string& type) {
+            return type == "float2" || type == "float3" || type == "float4";
+        }
+
+        // 名前と型の分類（float / ベクトル）が合うプロパティ。無ければ nullptr
+        const ShaderProperty* FindProperty(const std::vector<ShaderProperty>& properties, const std::string& name, bool vector) {
+            for (auto& prop : properties) {
+                if (prop.name != name) continue;
+                if (vector ? IsVectorType(prop.type) : prop.type == "float") return &prop;
+            }
+            return nullptr;
+        }
+
+        // バッファに収まっているか（メタデータとバッファの大きさがずれていても範囲外に書かない）
+        bool Fits(const ShaderProperty& prop, const std::vector<uint8_t>& buffer) {
+            return prop.offset + prop.size <= buffer.size();
+        }
     }
+
+    Material::Material()
+        : Material(std::string()) {}
 
     Material::Material(const std::string& name)
         : m_Name(name)
-        , m_ShaderName("")
-        , m_ShaderFilePath("")
-        , m_RenderPassType(RenderPassType::DeferredOpaque)
-        , m_BaseColor(1.0f, 1.0f, 1.0f, 1.0f)
-        , m_EmissionColor(0.0f, 0.0f, 0.0f, 1.0f)
-        , m_Metallic(0.0f)
-        , m_Specular(0.5f)
-        , m_Roughness(0.5f)
-        , m_NormalWeight(1.0f)
     {
-        m_PropertyBuffer.resize(sizeof(MaterialConstant));
-        UpdateBufferFromLegacyMembers();
-    }
-
-    Material::Material(const MaterialConstant& constantData)
-        : m_ShaderName("")
-        , m_ShaderFilePath("")
-        , m_RenderPassType(RenderPassType::DeferredOpaque)
-    {
-        SetFromConstant(constantData);
+        // シェーダー名が空の状態は作らない。RenderManager はコンポーネントより先に作られている
+        // （無いときはメタデータが読めず、プロパティバッファは空のままになる）
+        SetShaderFile(EngineCore::ResourcePath::Shader("Geometry.hlsl"));
     }
 
     Material::~Material() {}
 
-    void Material::SetBaseColor(const Vector4& color) {
-        m_BaseColor = color;
-        UpdateBufferFromLegacyMembers();
-    }
-
-    void Material::SetEmissionColor(const Vector4& color) {
-        m_EmissionColor = color;
-        UpdateBufferFromLegacyMembers();
-    }
-
-    void Material::SetMetallic(float metallic) {
-        m_Metallic = metallic;
-        UpdateBufferFromLegacyMembers();
-    }
-
-    void Material::SetSpecular(float specular) {
-        m_Specular = specular;
-        UpdateBufferFromLegacyMembers();
-    }
-
-    void Material::SetRoughness(float roughness) {
-        m_Roughness = roughness;
-        UpdateBufferFromLegacyMembers();
-    }
-
-    void Material::SetNormalWeight(float weight) {
-        m_NormalWeight = weight;
-        UpdateBufferFromLegacyMembers();
-    }
-
     void Material::SetShader(const std::string& shaderName) {
-        m_ShaderName = shaderName;
-        auto renderManager = RenderManager::GetInstance();
-        if (renderManager) {
-            const ShaderMetadata* meta = renderManager->GetShaderMetadata(shaderName);
-            if (meta) {
-                // 描画時は SetConstant が黙って失敗し、このマテリアルの物体は描かれない。ここで 1 回だけ記録する
-                if (!RenderManager::IsValidConstantSize(meta->totalSize)) {
-                    Log::Write(Log::Level::Error, "Material constant buffer of shader '" + shaderName + "' is " + std::to_string(meta->totalSize) +
-                        " bytes (must be 1.." + std::to_string(ConstantBufferRing::SLOT_SIZE) + "); objects using it are not drawn");
-                }
-                m_PropertyBuffer.resize(meta->totalSize);
-                // Initialize buffer with default values from shader metadata
-                for (auto& prop : meta->properties) {
-                    if (prop.type == "float4" || prop.type == "float3" || prop.type == "float2") {
-                        SetVector(prop.name, prop.defaultValue);
-                    } else if (prop.type == "float") {
-                        SetFloat(prop.name, prop.defaultValue.x);
-                    }
-                }
-                UpdateLegacyMembersFromBuffer();
+        // 引き継ぎ用に、今のバッファとそのレイアウトを控える（RenderManager のメタデータは差し替わっている場合がある）
+        const std::vector<uint8_t> oldBuffer = std::move(m_PropertyBuffer);
+        const std::vector<ShaderProperty> oldProperties = std::move(m_Properties);
+        m_PropertyBuffer.clear();
+        m_Properties.clear();
 
-                // ブロックは「テクスチャが実際に割り当て済みのとき」だけ反映する（遅延確保）。
-                // シーン初期化時の SetShader では未割当なので確保しない
-                // （この時点ではダミーテクスチャが未生成で、確保すると不正ディスクリプタになる）。
-                if (!meta->textures.empty() && !m_Textures.empty()) {
-                    EnsureTextureBlock();
-                    ApplyTextureSlots();
-                }
-                return;
-            }
+        m_ShaderName = shaderName;
+        const ShaderMetadata* meta = FindMetadata(shaderName);
+        if (!meta) {
+            Log::Write(Log::Level::Warning, "Shader metadata of '" + shaderName + "' is not loaded; material has no properties");
+            return;
         }
-        // Fallback
-        m_PropertyBuffer.resize(sizeof(MaterialConstant));
-        UpdateBufferFromLegacyMembers();
+
+        // 大きさ0（b3 が無い）は「マテリアルの値なし」で正常。上限を超えるときだけ、描かれないことをここで1回記録する
+        if (meta->totalSize != 0 && !RenderManager::IsValidConstantSize(meta->totalSize)) {
+            Log::Write(Log::Level::Error, "Material constant buffer of shader '" + shaderName + "' is " + std::to_string(meta->totalSize) +
+                " bytes (must be 1.." + std::to_string(ConstantBufferRing::SLOT_SIZE) + "); objects using it are not drawn");
+        }
+
+        m_Properties = meta->properties;
+        m_PropertyBuffer.assign(meta->totalSize, 0);
+        for (auto& prop : m_Properties) {
+            if (!Fits(prop, m_PropertyBuffer)) continue;
+            uint8_t* dst = m_PropertyBuffer.data() + prop.offset;
+
+            // 前のレイアウトに同じ名前・同じ型があれば値を引き継ぐ
+            const ShaderProperty* old = nullptr;
+            for (auto& p : oldProperties) {
+                if (p.name == prop.name && p.type == prop.type) { old = &p; break; }
+            }
+            if (old && Fits(*old, oldBuffer)) {
+                memcpy(dst, oldBuffer.data() + old->offset, prop.size);
+                continue;
+            }
+
+            // [Default] の値（float は x、float2/float3 は先頭の成分だけ）
+            memcpy(dst, &prop.defaultValue, prop.size);
+        }
+
+        // ブロックは「テクスチャが実際に割り当て済みのとき」だけ反映する（遅延確保）。
+        // シーン初期化時の SetShader では未割当なので確保しない
+        // （この時点ではダミーテクスチャが未生成で、確保すると不正ディスクリプタになる）。
+        if (!meta->textures.empty() && !m_Textures.empty()) {
+            EnsureTextureBlock();
+            ApplyTextureSlots();
+        }
     }
 
     void Material::SetShaderFile(const std::string& path) {
@@ -189,160 +171,31 @@ namespace EngineCore::Render {
     }
 
     void Material::SetFloat(const std::string& name, float value) {
-        auto renderManager = RenderManager::GetInstance();
-        if (renderManager && !m_ShaderName.empty()) {
-            const ShaderMetadata* meta = renderManager->GetShaderMetadata(m_ShaderName);
-            if (meta) {
-                for (auto& prop : meta->properties) {
-                    if (prop.name == name && prop.type == "float") {
-                        if (prop.offset + sizeof(float) <= m_PropertyBuffer.size()) {
-                            memcpy(m_PropertyBuffer.data() + prop.offset, &value, sizeof(float));
-                            UpdateLegacyMembersFromBuffer();
-                        }
-                        return;
-                    }
-                }
-            }
-        }
-        
-        // Fallback mapping
-        if (name == "Metallic") m_Metallic = value;
-        else if (name == "Specular") m_Specular = value;
-        else if (name == "Roughness") m_Roughness = value;
-        else if (name == "NormalWeight") m_NormalWeight = value;
-        UpdateBufferFromLegacyMembers();
+        const ShaderProperty* prop = FindProperty(m_Properties, name, false);
+        if (!prop || !Fits(*prop, m_PropertyBuffer)) return;
+        memcpy(m_PropertyBuffer.data() + prop->offset, &value, sizeof(float));
     }
 
     float Material::GetFloat(const std::string& name) const {
-        auto renderManager = RenderManager::GetInstance();
-        if (renderManager && !m_ShaderName.empty()) {
-            const ShaderMetadata* meta = renderManager->GetShaderMetadata(m_ShaderName);
-            if (meta) {
-                for (auto& prop : meta->properties) {
-                    if (prop.name == name && prop.type == "float") {
-                        if (prop.offset + sizeof(float) <= m_PropertyBuffer.size()) {
-                            float val = 0.0f;
-                            memcpy(&val, m_PropertyBuffer.data() + prop.offset, sizeof(float));
-                            return val;
-                        }
-                    }
-                }
-            }
-        }
-        
-        if (name == "Metallic") return m_Metallic;
-        if (name == "Specular") return m_Specular;
-        if (name == "Roughness") return m_Roughness;
-        if (name == "NormalWeight") return m_NormalWeight;
-        return 0.0f;
+        const ShaderProperty* prop = FindProperty(m_Properties, name, false);
+        if (!prop || !Fits(*prop, m_PropertyBuffer)) return 0.0f;
+        float value = 0.0f;
+        memcpy(&value, m_PropertyBuffer.data() + prop->offset, sizeof(float));
+        return value;
     }
 
     void Material::SetVector(const std::string& name, const Vector4& value) {
-        auto renderManager = RenderManager::GetInstance();
-        if (renderManager && !m_ShaderName.empty()) {
-            const ShaderMetadata* meta = renderManager->GetShaderMetadata(m_ShaderName);
-            if (meta) {
-                for (auto& prop : meta->properties) {
-                    if (prop.name == name &&
-                        (prop.type == "float2" || prop.type == "float3" || prop.type == "float4")) {
-                        if (prop.offset + prop.size <= m_PropertyBuffer.size()) {
-                            // prop.size 分だけ書き込む（float2/float3 は未使用成分を切り捨て）
-                            memcpy(m_PropertyBuffer.data() + prop.offset, &value, prop.size);
-                            UpdateLegacyMembersFromBuffer();
-                        }
-                        return;
-                    }
-                }
-            }
-        }
-
-        if (name == "BaseColor") m_BaseColor = value;
-        else if (name == "EmissionColor") m_EmissionColor = value;
-        UpdateBufferFromLegacyMembers();
+        const ShaderProperty* prop = FindProperty(m_Properties, name, true);
+        if (!prop || !Fits(*prop, m_PropertyBuffer)) return;
+        // prop.size 分だけ書き込む（float2/float3 は未使用成分を切り捨て）
+        memcpy(m_PropertyBuffer.data() + prop->offset, &value, prop->size);
     }
 
     Vector4 Material::GetVector(const std::string& name) const {
-        auto renderManager = RenderManager::GetInstance();
-        if (renderManager && !m_ShaderName.empty()) {
-            const ShaderMetadata* meta = renderManager->GetShaderMetadata(m_ShaderName);
-            if (meta) {
-                for (auto& prop : meta->properties) {
-                    if (prop.name == name &&
-                        (prop.type == "float2" || prop.type == "float3" || prop.type == "float4")) {
-                        if (prop.offset + prop.size <= m_PropertyBuffer.size()) {
-                            Vector4 val(0, 0, 0, 0);
-                            memcpy(&val, m_PropertyBuffer.data() + prop.offset, prop.size);
-                            return val;
-                        }
-                    }
-                }
-            }
-        }
-
-        if (name == "BaseColor") return m_BaseColor;
-        if (name == "EmissionColor") return m_EmissionColor;
-        return Vector4(0, 0, 0, 0);
-    }
-
-    void Material::UpdateBufferFromLegacyMembers() {
-        if (m_ShaderName.empty()) {
-            m_PropertyBuffer.resize(sizeof(MaterialConstant));
-            MaterialConstant* data = reinterpret_cast<MaterialConstant*>(m_PropertyBuffer.data());
-            data->BaseColor = m_BaseColor;
-            data->EmissionColor = m_EmissionColor;
-            data->Metallic = m_Metallic;
-            data->Specular = m_Specular;
-            data->Roughness = m_Roughness;
-            data->NormalWeight = m_NormalWeight;
-        } else {
-            SetVector("BaseColor", m_BaseColor);
-            SetVector("EmissionColor", m_EmissionColor);
-            SetFloat("Metallic", m_Metallic);
-            SetFloat("Specular", m_Specular);
-            SetFloat("Roughness", m_Roughness);
-            SetFloat("NormalWeight", m_NormalWeight);
-        }
-    }
-
-    void Material::UpdateLegacyMembersFromBuffer() {
-        if (m_ShaderName.empty()) {
-            if (m_PropertyBuffer.size() >= sizeof(MaterialConstant)) {
-                const MaterialConstant* data = reinterpret_cast<const MaterialConstant*>(m_PropertyBuffer.data());
-                m_BaseColor = data->BaseColor;
-                m_EmissionColor = data->EmissionColor;
-                m_Metallic = data->Metallic;
-                m_Specular = data->Specular;
-                m_Roughness = data->Roughness;
-                m_NormalWeight = data->NormalWeight;
-            }
-        } else {
-            m_BaseColor = GetVector("BaseColor");
-            m_EmissionColor = GetVector("EmissionColor");
-            m_Metallic = GetFloat("Metallic");
-            m_Specular = GetFloat("Specular");
-            m_Roughness = GetFloat("Roughness");
-            m_NormalWeight = GetFloat("NormalWeight");
-        }
-    }
-
-    MaterialConstant Material::GetConstantData() const {
-        MaterialConstant data;
-        data.BaseColor = m_BaseColor;
-        data.EmissionColor = m_EmissionColor;
-        data.Metallic = m_Metallic;
-        data.Specular = m_Specular;
-        data.Roughness = m_Roughness;
-        data.NormalWeight = m_NormalWeight;
-        return data;
-    }
-
-    void Material::SetFromConstant(const MaterialConstant& data) {
-        m_BaseColor = data.BaseColor;
-        m_EmissionColor = data.EmissionColor;
-        m_Metallic = data.Metallic;
-        m_Specular = data.Specular;
-        m_Roughness = data.Roughness;
-        m_NormalWeight = data.NormalWeight;
-        UpdateBufferFromLegacyMembers();
+        const ShaderProperty* prop = FindProperty(m_Properties, name, true);
+        if (!prop || !Fits(*prop, m_PropertyBuffer)) return Vector4(0, 0, 0, 0);
+        Vector4 value(0, 0, 0, 0);
+        memcpy(&value, m_PropertyBuffer.data() + prop->offset, prop->size);
+        return value;
     }
 }

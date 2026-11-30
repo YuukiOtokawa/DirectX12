@@ -34,8 +34,7 @@ namespace EngineCore::Render {
 
 		// 頂点データ VERTEX は VertexTypes.h に移動
 
-		// マテリアルデータ Materialクラスに移動
-		using MATERIAL = EngineCore::Render::MaterialConstant;
+		// マテリアルの値は各シェーダーの b3 cbuffer で決まる（Material クラスがメタデータで扱う）
 
 
 
@@ -128,7 +127,6 @@ namespace EngineCore::Render {
 	namespace RenderStructure = Types;
 
 	using Types::VERTEX;
-	using Types::MATERIAL;
 	using Types::ENV_CONSTANT;
 	using Types::CAMERA_CONSTANT;
 	using Types::OBJECT_CONSTANT;

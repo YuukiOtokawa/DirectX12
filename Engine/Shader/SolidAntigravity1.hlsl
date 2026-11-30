@@ -1,4 +1,5 @@
 #include "Common.hlsli"
+#include "StandardMaterial.hlsli"
 #include "Noise.hlsl"
 
 // 画面空間微分から接線基底を作り、接線空間法線(tn)をワールド法線へ変換（Approach B）
@@ -51,7 +52,7 @@ PS_OUTPUT_GEOMETRY pix(PS_INPUT input)
     if (!(raw.r == 1.0f && raw.g == 1.0f && raw.b == 1.0f))
     {
         float3 tn = raw * 2.0f - 1.0f;
-        tn.xy *= Material.NormalWeight;   // NormalWeight を法線強度として流用
+        tn.xy *= NormalWeight;   // NormalWeight を法線強度として流用
         tn = normalize(tn);
         worldN = PerturbNormal(N, input.WorldPosition.xyz, input.TexCoord, tn);
     }
@@ -61,13 +62,13 @@ PS_OUTPUT_GEOMETRY pix(PS_INPUT input)
     float noise = saturate(fbm3(input.WorldPosition.xyz * scale, 5) * 0.5f + 0.5f);
 
     // ベースカラーと乗算してアルベドを決定
-    output.Color = float4(noise.xxx, 1.0f) * Material.BaseColor;
+    output.Color = float4(noise.xxx, 1.0f) * BaseColor;
     output.Normal = EncodeNormalOct(worldN); // 正規化したワールド法線を八面体エンコード
 
     // G-Bufferにマテリアル属性を書き込む（r=AO, g=Roughness, b=Metallic, a=Specular）
     float4 arm = _ArmMap.Sample(Sampler, input.TexCoord);
-    output.Material = float4(arm.r, arm.g * Material.Roughness, arm.b * Material.Metallic, Material.Specular);
-    output.Emission = Material.EmissionColor;
+    output.Material = float4(arm.r, arm.g * Roughness, arm.b * Metallic, Specular);
+    output.Emission = EmissionColor;
 output.Color = float4(frac(Time).xxx, 1);
     return output;
 }

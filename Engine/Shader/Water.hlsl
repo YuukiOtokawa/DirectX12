@@ -1,4 +1,5 @@
 #include "Common.hlsli"
+#include "StandardMaterial.hlsli"
 #include "Noise.hlsl"
 
 // 画面空間微分から接線基底を作り、接線空間法線(tn)をワールド法線へ変換（Approach B）
@@ -54,17 +55,17 @@ PS_OUTPUT_GEOMETRY pix(PS_INPUT input) {
     float3 raw = float3(-dx, 2.0 * dist, -dz);
 
     // 垂直成分は保ち、水平成分(xz)だけに強度を掛けて傾きを変える
-    raw.xz *= Material.NormalWeight;
+    raw.xz *= NormalWeight;
     float3 worldN = normalize(raw);
 
-    output.Color = TextureBaseColor.Sample(Sampler, input.TexCoord) * Material.BaseColor;
+    output.Color = TextureBaseColor.Sample(Sampler, input.TexCoord) * BaseColor;
     output.Normal = EncodeNormalOct(worldN); // float2 に八面体エンコードして書き込む
 
     // G-Bufferにマテリアル属性を書き込む（Deferredの読み方 r=AO, g=Roughness, b=Metallic, a=Specular に合わせる）
     // ARMマップ未割当時は白(1,1,1)のダミーなので、パラメータの値がそのまま入る。Specular にはARMを掛けない
     float4 arm = _ArmMap.Sample(Sampler, input.TexCoord);
-    output.Material = float4(arm.r, arm.g * Material.Roughness, arm.b * Material.Metallic, Material.Specular);
-    output.Emission = Material.EmissionColor;
+    output.Material = float4(arm.r, arm.g * Roughness, arm.b * Metallic, Specular);
+    output.Emission = EmissionColor;
 
     return output;
 }

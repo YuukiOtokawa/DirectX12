@@ -41,24 +41,9 @@ cbuffer FrameConstantBuffer : register(b4)
 };
 
 
-// シェーダ側で独自のマテリアル cbuffer (register(b3)) を定義したい場合は、
-// Common.hlsli を include する前に CUSTOM_MATERIAL_CBUFFER を #define する。
-// その場合、下記の共有マテリアル定義は無効化される（Unity風の per-shader プロパティ運用）。
-#ifndef CUSTOM_MATERIAL_CBUFFER
-cbuffer SubsetConstantBuffer : register(b3)
-{
-    struct MATERIAL
-    {
-        float4 BaseColor;
-        float4 EmissionColor; // [HDR] [Default(0,0,0,1)] "Emission Color"
-        // 既定値の指定がないと0になり、Material.cpp の初期値より優先される（ShaderMetadata.cpp が行末コメントを読む）
-        float Metallic;       // [Default(0)]
-        float Specular;       // [Default(0.5)]
-        float Roughness;      // [Default(0.5)]
-        float NormalWeight;   // [Default(1)]
-    } Material;
-};
-#endif
+// マテリアルの値（register(b3)）は各シェーダーが自分で宣言する（Unity風の per-shader プロパティ運用）。
+// 標準のPBRの値だけでよければ、このファイルの後に StandardMaterial.hlsli を include する。
+// b3 を宣言しないシェーダーは「マテリアルの値なし」として描かれる。
 
 
 
