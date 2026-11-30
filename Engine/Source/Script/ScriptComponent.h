@@ -32,6 +32,8 @@ namespace EngineCore::Script {
 		// C++ の Start の時点では何もしない。Lua の Start は、スクリプト実行が ON のときの最初の Update の直前に呼ぶ
 		void Start() override {}
 		void Update() override;
+		// Lua の LateUpdate を呼ぶ。Lua の Start がまだなら（スクリプト実行が OFF の間など）呼ばない
+		void LateUpdate() override;
 		// Lua の OnDestroy を呼ぶ
 		void OnBeforeDestroy() override;
 	};

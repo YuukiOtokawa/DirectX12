@@ -33,6 +33,14 @@ namespace EngineCore::Script {
 		system->CallUpdate(m_Handle, EngineCore::Time::GetDeltaTime());
 	}
 
+	void ScriptComponent::LateUpdate() {
+		ScriptSystem* system = ScriptSystem::GetInstance();
+		if (!system || m_Handle == 0 || !system->IsRunning() || !m_LuaStarted) {
+			return;
+		}
+		system->CallLateUpdate(m_Handle, EngineCore::Time::GetDeltaTime());
+	}
+
 	void ScriptComponent::OnBeforeDestroy() {
 		if (ScriptSystem* system = ScriptSystem::GetInstance(); system && m_Handle != 0) {
 			system->CallOnDestroy(m_Handle);

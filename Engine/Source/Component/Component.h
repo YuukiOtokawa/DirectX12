@@ -40,6 +40,9 @@ private: \
 		virtual ~Component() = default;
 		virtual void Start();
 		virtual void Update();
+		// 全オブジェクトの Update が終わった後に呼ぶ（Engine::Update → ObjectManager::LateUpdateObjects）
+		// Start 済みのコンポーネントにだけ呼ぶ。このフレームの Update の中で追加されたものは次のフレームから
+		virtual void LateUpdate() {}
 
 		// まだなら Start を1回だけ呼ぶ。GameObject の更新ループが Update の直前に呼ぶ
 		void ExecStart() {

@@ -71,6 +71,8 @@ namespace EngineCore::Manager {
 		}
 
 		void UpdateObjects();
+		// UpdateObjects の後に呼ぶ。全オブジェクトの LateUpdate
+		void LateUpdateObjects();
 		void DrawObjects();
 	};
 

@@ -107,6 +107,7 @@ namespace EngineCore::Script {
 		// 実行時エラーになったら、そのインスタンスを停止してログに出す
 		void CallStart(InstanceHandle handle);
 		void CallUpdate(InstanceHandle handle, float deltaTime);
+		void CallLateUpdate(InstanceHandle handle, float deltaTime);
 		void CallOnDestroy(InstanceHandle handle);
 
 		// 実行時エラーで停止しているか、そのエラー文、停止の解除（Inspector の「再開」用）

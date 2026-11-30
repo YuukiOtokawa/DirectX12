@@ -1,6 +1,8 @@
 // sol2 は <Windows.h> より先に include する（LuaInclude.h の説明）
 #include "Engine/Source/Script/ScriptBindings.h"
 
+// Lua に公開する型・関数・キー名を変えたら、型定義 Engine/ScriptTypes/Asteroid.lua（エディタ補完用）も直す
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>

@@ -38,6 +38,13 @@ namespace EngineCore::General {
 			}
 		}
 		virtual void Update();
+		// active のときだけ、Start 済みのコンポーネントの LateUpdate を呼ぶ
+		void ExecLateUpdate() {
+			if (m_IsActive) {
+				LateUpdate();
+			}
+		}
+		virtual void LateUpdate();
         void Draw();
 
 		bool IsActive() const { return m_IsActive; }

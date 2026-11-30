@@ -23,6 +23,18 @@ void EngineCore::General::GameObject::Update() {
     }
 }
 
+void EngineCore::General::GameObject::LateUpdate() {
+    // Update と同じく添字で回す。まだ Start していない（このフレームの Update の中で追加された）コンポーネントは飛ばす
+    const size_t count = m_Components.size();
+    for (size_t i = 0; i < count; ++i) {
+        Component* component = m_Components[i].get();
+        if (!component || !component->IsStarted()) {
+            continue;
+        }
+        component->LateUpdate();
+    }
+}
+
 void EngineCore::General::GameObject::Draw() {
 	// グローバル描画順ソート（RenderSystem）に移行したため、ここでは何もしません
 }

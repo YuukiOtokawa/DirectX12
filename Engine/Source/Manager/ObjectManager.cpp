@@ -139,6 +139,17 @@ namespace EngineCore::Manager {
 		}
 	}
 
+	void ObjectManager::LateUpdateObjects() {
+		// UpdateObjects と同じく添字で回す。このフレームに作られたオブジェクトのコンポーネントは
+		// まだ Start していないので、GameObject::LateUpdate が飛ばす
+		const size_t count = m_Objects.size();
+		for (size_t i = 0; i < count; ++i) {
+			if (General::GameObject* object = m_Objects[i].object.get()) {
+				object->ExecLateUpdate();
+			}
+		}
+	}
+
 	void ObjectManager::DrawObjects() {
 		if (m_Objects.empty()) {
 			return;

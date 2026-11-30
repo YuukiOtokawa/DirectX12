@@ -1,0 +1,21 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "Lua 5.4",
+  "runtime.builtin": {
+    "io": "disable",
+    "os": "disable",
+    "package": "disable",
+    "debug": "disable"
+  },
+  "workspace.library": [
+    "Engine/ScriptTypes"
+  ],
+  "workspace.ignoreDir": [
+    "Build",
+    "ThirdParty",
+    ".claude",
+    ".vs",
+    "PIX"
+  ],
+  "workspace.checkThirdParty": false
+}

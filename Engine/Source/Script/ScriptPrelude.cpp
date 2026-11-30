@@ -1,6 +1,7 @@
 #include "ScriptPrelude.h"
 
 // Lua 側のクラスの仕組み。ScriptSystem が VM を作った直後に1回だけ実行する（チャンク名 "[AsteroidPrelude]"）
+// スクリプトに見える API（Script / Type / Time / Input / ComponentBase）を変えたら、型定義 Engine/ScriptTypes/Asteroid.lua も直す
 // 引数: C++ が用意した関数の表（native）。戻り値: C++ から呼ぶ関数の表（Asteroid）
 //
 // グローバルに公開するもの: Script, Type, Time, Input（GameObject / Transform / Vector3 / Log / print は C++ が登録する）
@@ -21,7 +22,7 @@ Asteroid.instances = instances
 -- プロパティ名に使えない名前（インスタンスのフィールドやコールバックとぶつかるため）
 local reserved = {
     gameObject = true, transform = true, Property = true,
-    Awake = true, Start = true, Update = true, OnDestroy = true, OnReload = true,
+    Awake = true, Start = true, Update = true, LateUpdate = true, OnDestroy = true, OnReload = true,
 }
 
 local function readOnly(name, fields, getters)

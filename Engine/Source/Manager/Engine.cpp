@@ -60,6 +60,8 @@ namespace EngineCore {
 
 		// Update scene objects
 		m_ObjectManager->UpdateObjects();
+		// 全オブジェクトの Update の後（カメラの追従など、動いた後の位置を使う処理のため）
+		m_ObjectManager->LateUpdateObjects();
 	}
 
 	void Engine::BeginFrame() {

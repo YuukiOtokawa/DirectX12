@@ -836,6 +836,10 @@ namespace EngineCore::Script {
 		m_Impl->CallMethod(handle, "Update", &deltaTime);
 	}
 
+	void ScriptSystem::CallLateUpdate(InstanceHandle handle, float deltaTime) {
+		m_Impl->CallMethod(handle, "LateUpdate", &deltaTime);
+	}
+
 	void ScriptSystem::CallOnDestroy(InstanceHandle handle) {
 		m_Impl->CallMethod(handle, "OnDestroy", nullptr);
 	}
