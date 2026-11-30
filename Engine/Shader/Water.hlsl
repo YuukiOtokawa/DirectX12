@@ -25,7 +25,7 @@ Texture2D _ArmMap : register(t1, space1); // [Texture] "ARM Map"
 PS_INPUT vtx(VS_INPUT input) {
     PS_INPUT output;
     
-    input.Position.y = GetWaterHeight(input.Position.xz, 5, Time) * 50;
+    input.Position.y = GetWaterHeight(input.Position.xz * 2, 5, Time) * 5;
     
     float4 worldPosition = mul(float4(input.Position, 1.0f), World);
     output.Position = mul(worldPosition, View);
@@ -52,16 +52,13 @@ PS_OUTPUT_GEOMETRY pix(PS_INPUT input) {
         
     // 高さ場 y = h(x, z) の上向き法線は (-dx, 2*dist, -dz)
     float3 raw = float3(-dx, 2.0 * dist, -dz);
-    float3 worldN = N;
-    if (!(raw.r == 1.0f && raw.g == 1.0f && raw.b == 1.0f)) {
-        float3 tn = raw * 2.0f - 1.0f;
-        tn.xy *= Material.NormalWeight; // NormalWeight を法線強度として流用
-        tn = normalize(tn);
-        worldN = PerturbNormal(N, input.WorldPosition.xyz, input.TexCoord, tn);
-    }
+
+    // 垂直成分は保ち、水平成分(xz)だけに強度を掛けて傾きを変える
+    raw.xz *= Material.NormalWeight;
+    float3 worldN = normalize(raw);
 
     output.Color = TextureBaseColor.Sample(Sampler, input.TexCoord) * Material.BaseColor;
-    output.Normal = EncodeNormalOct(worldN); // 正規化したワールド法線を八面体エンコード
+    output.Normal = EncodeNormalOct(worldN); // float2 に八面体エンコードして書き込む
 
     // G-Bufferにマテリアル属性を書き込む（Deferredの読み方 r=AO, g=Roughness, b=Metallic, a=Specular に合わせる）
     // ARMマップ未割当時は白(1,1,1)のダミーなので、パラメータの値がそのまま入る。Specular にはARMを掛けない
