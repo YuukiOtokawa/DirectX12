@@ -52,6 +52,13 @@
     <!-- 製品と同じ状態で動かすため、配布フォルダの exe を配布フォルダを作業ディレクトリにして起動する -->
     <LocalDebuggerCommand>$(PlayerDistDir)$(TargetName).exe</LocalDebuggerCommand>
     <LocalDebuggerWorkingDirectory>$(PlayerDistDir)</LocalDebuggerWorkingDirectory>
+    <!--
+      Visual Studio の高速更新チェックを使わず、ビルドのたびに MSBuild を通す。
+      高速更新チェックはプロジェクトの項目と tlog しか見ないので、Assets\Scripts の .lua・Engine\Shader・Assets だけを
+      変えたときに「更新不要」となり、AsteroidCompileScripts と AsteroidDeployPlayer が動かなかった（仕様書「スクリプト機能」Phase 5）。
+      MSBuild 側は差分ビルドなので、変更が無ければコンパイル・リンクはされない（ツールの実行ぶん少し時間がかかる）。
+    -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <Link>
