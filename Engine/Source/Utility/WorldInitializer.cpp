@@ -33,42 +33,11 @@ namespace EngineCore::Utility {
             planeTransform->SetRotation(Vector3(0.0f, 0.0f, 0.0f));
         }
 
-        // 頂点データとインデックスデータの用意 (上向き板ポリゴン)
-        // 頂点定義: 左上, 右上, 左下, 右下
-        std::vector<EngineCore::Render::Types::VERTEX> vertices = {
-            { Vector3(-0.5f, 0.0f,  0.5f), Vector3(0.0f, 1.0f, 0.0f), Vector2(0.0f, 0.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f) }, // 左上
-            { Vector3( 0.5f, 0.0f,  0.5f), Vector3(0.0f, 1.0f, 0.0f), Vector2(1.0f, 0.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f) }, // 右上
-            { Vector3(-0.5f, 0.0f, -0.5f), Vector3(0.0f, 1.0f, 0.0f), Vector2(0.0f, 1.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f) }, // 左下
-            { Vector3( 0.5f, 0.0f, -0.5f), Vector3(0.0f, 1.0f, 0.0f), Vector2(1.0f, 1.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f) }  // 右下
-        };
-        std::vector<unsigned int> indices = {
-            0, 1, 2, // 1つ目の三角形 (左上 -> 右上 -> 左下)
-            2, 1, 3  // 2つ目の三角形 (左下 -> 右上 -> 右下)
-        };
-
-        // VertexDataオブジェクトの作成
-        auto vertexData = new VertexData();
-        vertexData->SetFilePath("Plane");
-        vertexData->SetVertices(vertices);
-        vertexData->SetIndices(indices);
-        vertexData->SetPrimitiveTopology(EngineCore::Render::PrimitiveTopology::TriangleList);
-
-        // テクスチャのロードと設定
-        auto renderManager = EngineCore::Render::RenderManager::GetInstance();
-        if (renderManager) {
-            auto texture = renderManager->LoadTexture(EngineCore::ResourcePath::Asset("field004.dds").c_str());
-            if (texture) {
-                std::vector<std::unique_ptr<EngineCore::Render::Types::TEXTURE>> textures;
-                textures.push_back(std::move(texture));
-                vertexData->SetTextures(std::move(textures));
-            }
-        }
-
         // MeshFilter と MeshRenderer の追加
         planeObj->AddComponent<General::MeshFilter>();
         auto meshFilter = planeObj->GetComponent<General::MeshFilter>();
         if (meshFilter) {
-            meshFilter->SetVertexData(vertexData);
+            meshFilter->LoadBuiltinPlane({ EngineCore::ResourcePath::Asset("field004.dds") });
         }
         auto meshRenderer = planeObj->AddComponent<General::MeshRenderer>();
         meshRenderer->SetShaderFile(EngineCore::ResourcePath::Shader("Geometry.hlsl")); // デフォルトのジオメトリシェーダーを使用

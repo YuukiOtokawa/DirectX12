@@ -11,6 +11,9 @@
 #include "Engine/Source/Utility/FrameTime.h"
 #include "Engine/Source/Input/Input.h"
 #include "Engine/Source/Script/ScriptSystem.h"
+#include "Engine/Source/Scene/SceneManager.h"
+
+#include <filesystem>
 
 namespace EngineCore {
 
@@ -18,6 +21,7 @@ namespace EngineCore {
 		m_ObjectManager = Manager::ObjectManager::GetInstance();
 		// Lua VM は描画デバイスに依存しないので、最初に作っておく（exe が Initialize の前に設定できるように）
 		m_ScriptSystem = std::make_unique<Script::ScriptSystem>();
+		m_SceneManager = std::make_unique<Scene::SceneManager>(m_ObjectManager);
 	}
 
 	Engine::~Engine() = default;
@@ -47,6 +51,18 @@ namespace EngineCore {
 		postProcessObj->AddComponent<General::PostProcessComponent>();
 	}
 
+	void Engine::LoadInitialScene() {
+		const std::string defaultScenePath = ResourcePath::Scene("Main.scene.yaml");
+		std::error_code ec;
+		const std::filesystem::path fsPath(reinterpret_cast<const char8_t*>(defaultScenePath.c_str()));
+		if (std::filesystem::is_regular_file(fsPath, ec)) {
+			if (m_SceneManager->LoadSceneImmediate(defaultScenePath)) {
+				return;
+			}
+		}
+		CreateDefaultScene();
+	}
+
 	void Engine::Update() {
 		// このフレームの経過時間と入力を、オブジェクトの Update より先に確定する
 		Time::Tick();
@@ -57,6 +73,9 @@ namespace EngineCore {
 
 		// 前フレームのGUIで要求された削除を、コマンド記録前に処理する
 		m_ObjectManager->FlushRemovedObjects();
+
+		// スクリプト等から予約されたシーン切替をフレーム境界で実行する
+		m_SceneManager->ConsumePendingSceneLoad();
 
 		// Update scene objects
 		m_ObjectManager->UpdateObjects();

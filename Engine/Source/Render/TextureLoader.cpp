@@ -190,6 +190,7 @@ namespace EngineCore::Render {
 		device->CreateShaderResourceView(texture->Resource.Get(), &srvDesc, srvAllocator.GetCPUHandle(index));
 
 		texture->SRVIndex = index;
+		texture->FilePath = fileName ? fileName : "";
 
 		return texture;
 	}

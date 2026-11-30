@@ -51,6 +51,8 @@ namespace EngineCore::Manager {
 		// 描画コマンド記録中でも安全に呼べる削除要求。実際の破棄はFlushRemovedObjectsで行う
 		void RequestRemoveObject(const uint64_t id);
 		void FlushRemovedObjects();
+		// シーン切替用：IsPersistent() == true のオブジェクトを残して他を一括破棄する（GPU 完了待ち込み）
+		void ClearSceneObjects();
 
 		bool IsValid(const uint64_t id) const;
 		// ID（ハンドル）からオブジェクトを引く。破棄済み・不正な ID なら nullptr

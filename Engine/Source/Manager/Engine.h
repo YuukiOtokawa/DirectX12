@@ -28,6 +28,10 @@ namespace EngineCore::Script {
 	class ScriptSystem;
 }
 
+namespace EngineCore::Scene {
+	class SceneManager;
+}
+
 namespace EngineCore {
 
 	// エンジン本体。描画とオブジェクト管理を所有し、エディタ・製品の両方の exe から使う
@@ -36,6 +40,7 @@ namespace EngineCore {
 		std::unique_ptr<Render::RenderManager> m_RenderManager;
 		Manager::ObjectManager* m_ObjectManager = nullptr;
 		std::unique_ptr<Script::ScriptSystem> m_ScriptSystem;
+		std::unique_ptr<Scene::SceneManager> m_SceneManager;
 
 	public:
 		Engine();
@@ -53,6 +58,8 @@ namespace EngineCore {
 
 		// 初期ワールド（地面・ライト・カメラ等）と PostProcessManager を作る
 		void CreateDefaultScene();
+		// 既定の初期シーン（Main.scene.yaml）があれば読み込み、無ければ CreateDefaultScene() にフォールバックする
+		void LoadInitialScene();
 
 		void Update();
 
@@ -68,5 +75,6 @@ namespace EngineCore {
 		Render::RenderManager& GetRenderManager() { return *m_RenderManager; }
 		Manager::ObjectManager& GetObjectManager() { return *m_ObjectManager; }
 		Script::ScriptSystem& GetScriptSystem() { return *m_ScriptSystem; }
+		Scene::SceneManager& GetSceneManager() { return *m_SceneManager; }
 	};
 }

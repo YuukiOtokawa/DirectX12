@@ -90,6 +90,7 @@ namespace EngineCore::Render {
 		{
 			ComPtr<ID3D12Resource>	Resource;
 			unsigned int			SRVIndex = INVALID_DESCRIPTOR_INDEX;
+			std::string				FilePath; // シーン保存用：読み込み元のファイルパス
 			~TEXTURE();
 		};
 

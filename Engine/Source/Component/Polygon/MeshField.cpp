@@ -11,6 +11,9 @@ void MeshField::CreateMesh(int NumVertexX, int NumVertexY) {
         return;
     }
 
+    m_NumVertexX = NumVertexX;
+    m_NumVertexY = NumVertexY;
+
     std::vector<EngineCore::Render::Types::VERTEX> vertices;
     std::vector<unsigned int> indices;
 

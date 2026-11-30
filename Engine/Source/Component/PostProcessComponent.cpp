@@ -9,9 +9,12 @@ PostProcessComponent::PostProcessComponent() {
 }
 
 void PostProcessComponent::Start() {
-	// シェーダ登録済みのこのタイミングで各パスのマテリアルを構成
+	// シェーダ登録済みのこのタイミングで、未構成のパスだけマテリアルを構成する
+	// （シーン読み込み時や AddPass で設定済みのプロパティ値を既定値で上書きしないため）
 	for (auto& pass : m_Passes) {
-		SetupPassMaterial(pass);
+		if (pass.material.GetShaderFilePath() != pass.shaderPath || pass.material.GetBufferSize() == 0) {
+			SetupPassMaterial(pass);
+		}
 	}
 	ApplyPassesToRenderManager();
 }

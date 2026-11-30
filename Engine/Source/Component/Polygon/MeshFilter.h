@@ -30,6 +30,8 @@ namespace EngineCore::General {
 
 		// モデルを読み込み、頂点データとして設定する（読み分けは EngineCore::Asset::LoadMesh を参照）
 		void LoadModel(const std::string& filePath);
+		// 組み込みプリミティブ（上向き板ポリゴン "builtin:Plane"）を生成して設定する
+		void LoadBuiltinPlane(const std::vector<std::string>& texturePaths = {});
 
 		void SetVertexBuffer(EngineCore::Render::Types::VERTEX_BUFFER* pVertexBuffer);
 		void SetIndexBuffer(EngineCore::Render::Types::INDEX_BUFFER* pIndexBuffer);

@@ -5,6 +5,7 @@
 #include "Engine/Source/Render/RenderManager.h"
 #include "Engine/Source/Utility/Log.h"
 #include <exception>
+#include <objbase.h>
 
 #include "Editor/Resource/resource.h"
 
@@ -40,6 +41,20 @@ int APIENTRY wWinMain(  _In_ HINSTANCE hInstance,
 
 	UNREFERENCED_PARAMETER(hPrevInstance);
 	UNREFERENCED_PARAMETER(lpCmdLine);
+
+	// ファイルダイアログ（IFileOpenDialog / IFileSaveDialog）や WIC のため COM を明示的に初期化する
+	struct ComScope {
+		bool initialized = false;
+		ComScope() {
+			const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+			initialized = SUCCEEDED(hr);
+		}
+		~ComScope() {
+			if (initialized) {
+				CoUninitialize();
+			}
+		}
+	} comScope;
 
 
 	g_Instance = hInstance;
@@ -182,11 +197,17 @@ void ChangeFullWindow()
 
 void EngineMenuBarCommand(WPARAM wParam) {
 	switch (LOWORD(wParam)) {
-	case ID_WINDOW_NEWWINDOW:
-		g_EditorApp->MenuBarCommand(wParam);
-		break;
 	case ID_FILE_EXIT:
 		DestroyWindow(g_Window);
+		break;
+	case ID_WINDOW_NEWWINDOW:
+	case ID_FILE_NEWSCENE:
+	case ID_FILE_OPENSCENE:
+	case ID_FILE_SAVESCENE:
+	case ID_FILE_SAVESCENEAS:
+		if (g_EditorApp) {
+			g_EditorApp->MenuBarCommand(wParam);
+		}
 		break;
 	default:
 		break;
