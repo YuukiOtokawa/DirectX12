@@ -1,5 +1,6 @@
 #include "GameApp.h"
 
+#include "Engine/Source/Input/Input.h"
 #include "Engine/Source/Render/RenderManager.h"
 #include "Engine/Source/Script/ScriptSystem.h"
 #include "Engine/Source/Utility/Log.h"
@@ -9,6 +10,8 @@ namespace Player {
 	GameApp::GameApp(HWND hWnd) {
 		// 製品は実行フォルダ直下の Resource フォルダを読む
 		m_Engine.Initialize(hWnd, EngineCore::ResourcePath::Layout::Distribution);
+		// 製品ウィンドウはテキスト入力欄を持たないため、起動時から IME を無効化する
+		EngineCore::Input::SetImeEnabled(hWnd, false);
 		// 製品では、スクリプトは常に動かす（エディタは「スクリプト実行」のトグルで切り替える）
 		m_Engine.GetScriptSystem().SetRunning(true);
 	}

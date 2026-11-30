@@ -1,17 +1,148 @@
 #include "ImGuiController.h"
 
+#include "Engine/Source/Input/Input.h"
 #include "Engine/Source/Manager/Main.h"
 
 #include "ThirdParty/ImGui/Code/imgui.h"
+#include "ThirdParty/ImGui/Code/imgui_internal.h"
 #include "ThirdParty/ImGui/Code/imgui_impl_win32.h"
 #include "ThirdParty/ImGui/Code/imgui_impl_dx12.h"
 
 #include "RenderManager.h"
 
+#include <algorithm>
 #include <stdexcept>
+#include <unordered_map>
+#include <vector>
 
 using namespace EngineCore;
 using namespace GUIController::Gui;
+
+namespace {
+    struct ImeSyncState {
+        std::unordered_map<HWND, bool> enabledByHwnd;
+        ImGuiID lastActiveId = 0;
+        HWND lastActiveHwnd = nullptr;
+    };
+
+    ImeSyncState s_ImeSync;
+
+    bool IsNumericOrPasswordInput(ImGuiContext* ctx) {
+        if (!ctx || ctx->ActiveId == 0) {
+            return false;
+        }
+        ImGuiInputTextState* state = ImGui::GetInputTextState(ctx->ActiveId);
+        if (!state) {
+            return false;
+        }
+        constexpr ImGuiInputTextFlags DisallowedImeFlags =
+            ImGuiInputTextFlags_CharsDecimal |
+            ImGuiInputTextFlags_CharsHexadecimal |
+            ImGuiInputTextFlags_CharsScientific |
+            ImGuiInputTextFlags_Password;
+        return (state->Flags & DisallowedImeFlags) != 0;
+    }
+
+    void FlushImeCompositionOnActiveIdChange(ImGuiContext* ctx, bool willDisableLastHwnd) {
+        const ImGuiID activeId = ctx ? ctx->ActiveId : 0;
+        if (activeId == s_ImeSync.lastActiveId) {
+            return;
+        }
+        // 同じ HWND のまま別の文字列欄へ移る場合等、無効化を伴わない切替でも未確定文字列の流入を防ぐため破棄する
+        if (!willDisableLastHwnd && s_ImeSync.lastActiveHwnd) {
+            EngineCore::Input::CancelImeComposition(s_ImeSync.lastActiveHwnd);
+        }
+        s_ImeSync.lastActiveId = activeId;
+        s_ImeSync.lastActiveHwnd = nullptr;
+    }
+
+    bool ApplyImeEnabledCached(HWND hwnd, bool enabled) {
+        if (!hwnd) {
+            return false;
+        }
+        auto it = s_ImeSync.enabledByHwnd.find(hwnd);
+        if (it != s_ImeSync.enabledByHwnd.end() && it->second == enabled) {
+            return false;
+        }
+        EngineCore::Input::SetImeEnabled(hwnd, enabled);
+        s_ImeSync.enabledByHwnd[hwnd] = enabled;
+        return true;
+    }
+
+    void UpdateImeCompositionPositions(HWND hwnd, ImGuiViewport* viewport, const ImGuiPlatformImeData* data) {
+        if (!hwnd || !viewport || !data) {
+            return;
+        }
+        EngineCore::Input::SetImeCompositionPosition(
+            hwnd,
+            static_cast<int>(data->InputPos.x - viewport->Pos.x),
+            static_cast<int>(data->InputPos.y - viewport->Pos.y));
+    }
+
+    // テキスト入力欄の有効化と同時に候補ウィンドウ位置を設定するため、関連付け → 位置設定の順で処理する
+    void CustomSetImeDataFn(ImGuiContext* ctx, ImGuiViewport* viewport, ImGuiPlatformImeData* data) {
+        if (!viewport || !data) {
+            return;
+        }
+        HWND hwnd = static_cast<HWND>(viewport->PlatformHandleRaw ? viewport->PlatformHandleRaw : viewport->PlatformHandle);
+        if (!hwnd) {
+            return;
+        }
+
+        const bool allowIme = data->WantVisible && !IsNumericOrPasswordInput(ctx);
+        const bool willDisableSameHwnd = (!allowIme && hwnd == s_ImeSync.lastActiveHwnd);
+        FlushImeCompositionOnActiveIdChange(ctx, willDisableSameHwnd);
+
+        ApplyImeEnabledCached(hwnd, allowIme);
+        if (allowIme) {
+            UpdateImeCompositionPositions(hwnd, viewport, data);
+            s_ImeSync.lastActiveHwnd = hwnd;
+        }
+    }
+
+    void SyncAllViewportImeStates() {
+        ImGuiContext* ctx = ImGui::GetCurrentContext();
+        if (!ctx) {
+            return;
+        }
+
+        ImGuiPlatformIO& platformIO = ImGui::GetPlatformIO();
+        const ImGuiPlatformImeData& imeData = ctx->PlatformImeData;
+        const bool allowIme = imeData.WantVisible && !IsNumericOrPasswordInput(ctx);
+
+        FlushImeCompositionOnActiveIdChange(ctx, !allowIme);
+
+        std::vector<HWND> liveHwnds;
+        liveHwnds.reserve(static_cast<size_t>(platformIO.Viewports.Size));
+        HWND activeImeHwnd = nullptr;
+        for (ImGuiViewport* vp : platformIO.Viewports) {
+            HWND vpHwnd = static_cast<HWND>(vp->PlatformHandleRaw ? vp->PlatformHandleRaw : vp->PlatformHandle);
+            if (!vpHwnd) {
+                continue;
+            }
+            liveHwnds.push_back(vpHwnd);
+            const bool enableForVp = allowIme && (vp->ID == imeData.ViewportId);
+            const bool changed = ApplyImeEnabledCached(vpHwnd, enableForVp);
+            if (enableForVp) {
+                // UpdatePlatformWindows で新設された直後のウィンドウは Render 中に位置設定できていないためここで補う
+                if (changed) {
+                    UpdateImeCompositionPositions(vpHwnd, vp, &imeData);
+                }
+                activeImeHwnd = vpHwnd;
+            }
+        }
+        s_ImeSync.lastActiveHwnd = activeImeHwnd;
+
+        for (auto it = s_ImeSync.enabledByHwnd.begin(); it != s_ImeSync.enabledByHwnd.end();) {
+            if (std::find(liveHwnds.begin(), liveHwnds.end(), it->first) == liveHwnds.end()) {
+                it = s_ImeSync.enabledByHwnd.erase(it);
+            }
+            else {
+                ++it;
+            }
+        }
+    }
+}
 
 void ImGuiController::Initialize(HWND hWnd) {
 
@@ -35,6 +166,10 @@ void ImGuiController::Initialize(HWND hWnd) {
     }
 
     ImGui_ImplWin32_Init(hWnd);
+
+    // テキスト入力欄外でのキー横取りを防ぐため、IME の有効/無効と候補位置の同期を差し替える
+    ImGui::GetPlatformIO().Platform_SetImeDataFn = CustomSetImeDataFn;
+    ApplyImeEnabledCached(hWnd, false);
 
     ImGui_ImplDX12_InitInfo initInfo = {};
     initInfo.Device = renderManager->GetDevice();
@@ -100,9 +235,18 @@ void ImGuiController::EndFrame() {
         ImGui::UpdatePlatformWindows();
         ImGui::RenderPlatformWindowsDefault();
     }
+
+    // 新設されたビューポートや別ウィンドウへのフォーカス移動にも追従して IME 状態を揃える
+    SyncAllViewportImeStates();
 }
 
 void ImGuiController::Finalize() {
+    if (s_ImeSync.lastActiveHwnd) {
+        EngineCore::Input::CancelImeComposition(s_ImeSync.lastActiveHwnd);
+    }
+    s_ImeSync.enabledByHwnd.clear();
+    s_ImeSync.lastActiveId = 0;
+    s_ImeSync.lastActiveHwnd = nullptr;
     ImGui_ImplDX12_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
