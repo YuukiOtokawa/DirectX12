@@ -56,6 +56,9 @@
     <ClCompile Include="GUIController\GameViewWindowController.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
+    <ClCompile Include="GUIController\SceneGizmoController.cpp">
+      <Filter>ソース ファイル</Filter>
+    </ClCompile>
     <ClCompile Include="GUIController\SceneViewWindowController.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
@@ -101,6 +104,9 @@
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
     <ClInclude Include="GUIController\GameViewWindowController.h">
+      <Filter>ヘッダー ファイル</Filter>
+    </ClInclude>
+    <ClInclude Include="GUIController\SceneGizmoController.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
     <ClInclude Include="GUIController\SceneViewWindowController.h">

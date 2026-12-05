@@ -92,6 +92,9 @@
     <ProjectReference Include="..\ThirdParty\ImGui\ImGui.vcxproj">
       <Project>{76200ea9-6f73-49d3-9d5d-9ae9fcd35388}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\ThirdParty\ImGuizmo\ImGuizmo.vcxproj">
+      <Project>{9f3b8c2a-6d41-4e7f-a825-3c1e9d5b4a02}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\Engine\Core.vcxproj">
       <Project>{73169531-6d65-42fd-b843-c8a9808dcb31}</Project>
     </ProjectReference>

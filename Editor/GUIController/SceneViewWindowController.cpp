@@ -2,6 +2,8 @@
 #include "Render/RenderManager.h"
 #include "ThirdParty/ImGui/Code/imgui.h"
 #include "Editor/Component/EditorCameraController.h"
+#include "Editor/EditorApp.h"
+#include "Engine/Source/Manager/ObjectManager.h"
 
 using namespace GUIController::Window;
 
@@ -11,6 +13,8 @@ void SceneViewWindowController::Draw() {
 
 	auto sceneViewTarget = renderManager->GetSceneViewTarget();
 	if (!sceneViewTarget) return;
+
+	m_GizmoController.DrawToolbar();
 
 	// Get aspect ratio of the original render texture (G-Buffer)
 	float aspect = 16.0f / 9.0f;
@@ -60,10 +64,42 @@ void SceneViewWindowController::Draw() {
 		// Render the target texture to ImGui window
 		ImGui::Image((ImTextureID)sceneViewTarget->SRVHandle.ptr, drawSize);
 
-		// 画像の上で右ボタンを押したときだけ、エディタカメラの操作を始める（離すまで続く）
-		// フォーカスもこのウィンドウへ移し、入力欄などに WASD が入らないようにする
-		if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+		const ImVec2 imageMin = ImGui::GetItemRectMin();
+		const ImVec2 imageSize = ImGui::GetItemRectSize();
+		const bool isImageHovered = ImGui::IsItemHovered();
+		const bool isCameraControlling = EngineCore::General::EditorCameraController::IsControlling();
+
+		if (isImageHovered &&
+			(ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
 			ImGui::SetWindowFocus();
+		}
+
+		const bool canAcceptShortcut =
+			(ImGui::IsWindowFocused() || isImageHovered) &&
+			!isCameraControlling &&
+			!ImGui::GetIO().WantTextInput &&
+			!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+		m_GizmoController.HandleShortcuts(canAcceptShortcut);
+
+		auto* editorApp = Editor::EditorApp::GetInstance();
+		auto* objectManager = EngineCore::Manager::ObjectManager::GetInstance();
+		EngineCore::General::Camera* editorCamera = editorApp ? editorApp->FindEditorCamera() : nullptr;
+		const std::optional<std::uint64_t> editorCameraID =
+			editorApp ? editorApp->GetEditorCameraID() : std::nullopt;
+		EngineCore::General::GameObject* selectedObject =
+			objectManager ? objectManager->GetSelectedObject() : nullptr;
+
+		m_GizmoController.DrawGizmo(
+			imageMin,
+			imageSize,
+			editorCamera,
+			selectedObject,
+			editorCameraID,
+			isCameraControlling);
+
+		// 画像の上で右ボタンを押したときだけ、エディタカメラの操作を始める（離すまで続く）
+		// ギズモ操作中の右クリックはカメラ操作へ遷移させない
+		if (!m_GizmoController.IsUsing() && isImageHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
 			EngineCore::General::EditorCameraController::BeginControl();
 		}
 	}
