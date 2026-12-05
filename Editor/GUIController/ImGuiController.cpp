@@ -7,6 +7,7 @@
 #include "ThirdParty/ImGui/Code/imgui_internal.h"
 #include "ThirdParty/ImGui/Code/imgui_impl_win32.h"
 #include "ThirdParty/ImGui/Code/imgui_impl_dx12.h"
+#include "ThirdParty/ImGuizmo/ImGuizmo.h"
 
 #include "RenderManager.h"
 
@@ -156,6 +157,8 @@ void ImGuiController::Initialize(HWND hWnd) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    // フローティング状態の Scene View 内でギズモ等を左ドラッグした際にウィンドウ自体が動かないようにする
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
 
     ImGuiStyle& style = ImGui::GetStyle();
     style.ItemSpacing.y = 8.0f;
@@ -215,6 +218,7 @@ void ImGuiController::BeginFrame() {
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
+    ImGuizmo::BeginFrame();
 
     DrawDockspace();
 }

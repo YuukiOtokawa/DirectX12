@@ -66,6 +66,7 @@
     <ClCompile Include="Inspector\PostProcessComponentDrawer.cpp" />
     <ClCompile Include="GUIController\DefaultWindowController.cpp" />
     <ClCompile Include="GUIController\GameViewWindowController.cpp" />
+    <ClCompile Include="GUIController\SceneGizmoController.cpp" />
     <ClCompile Include="GUIController\SceneViewWindowController.cpp" />
     <ClCompile Include="GUIController\ImGuiController.cpp" />
     <ClCompile Include="GUIController\ImGuiWindowController.cpp" />
@@ -81,6 +82,7 @@
     <ClInclude Include="Utility\FilePicker.h" />
     <ClInclude Include="GUIController\DefaultWindowController.h" />
     <ClInclude Include="GUIController\GameViewWindowController.h" />
+    <ClInclude Include="GUIController\SceneGizmoController.h" />
     <ClInclude Include="GUIController\SceneViewWindowController.h" />
     <ClInclude Include="GUIController\ImGuiController.h" />
     <ClInclude Include="GUIController\ImGuiWindowController.h" />
@@ -96,6 +98,10 @@
     </ProjectReference>
     <ProjectReference Include="..\ThirdParty\ImGui\ImGui.vcxproj">
       <Project>{76200ea9-6f73-49d3-9d5d-9ae9fcd35388}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+    <ProjectReference Include="..\ThirdParty\ImGuizmo\ImGuizmo.vcxproj">
+      <Project>{9f3b8c2a-6d41-4e7f-a825-3c1e9d5b4a02}</Project>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
   </ItemGroup>
