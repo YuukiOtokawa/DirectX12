@@ -8,6 +8,8 @@ namespace EngineCore::ResourcePath {
 
 	namespace {
 		Layout s_Layout = Layout::Repository;
+		std::string s_ProjectRoot;
+		std::string s_EngineRoot;
 
 		// 拡張子（最後の '.' 以降）を newExtension に置き換える。ディレクトリ名の '.' は無視する
 		std::string ReplaceExtension(const std::string& path, const std::string& newExtension) {
@@ -44,6 +46,60 @@ namespace EngineCore::ResourcePath {
 		std::string PathToUtf8(const std::filesystem::path& p) {
 			const auto u8 = p.generic_u8string();
 			return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+		}
+
+		std::string NormalizeRootPath(std::string root) {
+			root = NormalizeSlashes(std::move(root));
+			while (root.size() > 1 && root.back() == '/') {
+				if (root.size() == 3 && root[1] == ':') {
+					break;
+				}
+				root.pop_back();
+			}
+			return root;
+		}
+
+		std::string JoinRoot(const std::string& root, const char* suffix) {
+			if (root.empty()) {
+				return suffix;
+			}
+			if (root.back() == '/') {
+				return root + suffix;
+			}
+			return root + "/" + suffix;
+		}
+
+		std::string EngineAssetsBase() {
+			return s_EngineRoot.empty() ? std::string("Assets\\") : JoinRoot(s_EngineRoot, "Assets/");
+		}
+
+		std::string EngineShadersBase() {
+			return s_EngineRoot.empty() ? std::string("Engine/Shader/") : JoinRoot(s_EngineRoot, "Engine/Shader/");
+		}
+
+		bool TryMakeRelativeToDir(const std::filesystem::path& targetPath, const std::string& baseDirUtf8, std::string& outRelative) {
+			if (baseDirUtf8.empty()) {
+				return false;
+			}
+			std::error_code ec;
+			std::filesystem::path baseCanon = std::filesystem::weakly_canonical(PathFromUtf8(baseDirUtf8), ec);
+			if (ec) {
+				baseCanon = PathFromUtf8(baseDirUtf8).lexically_normal();
+			}
+			std::filesystem::path targetCanon = std::filesystem::weakly_canonical(targetPath, ec);
+			if (ec) {
+				targetCanon = targetPath.lexically_normal();
+			}
+			const std::filesystem::path rel = std::filesystem::relative(targetCanon, baseCanon, ec);
+			if (ec || rel.empty()) {
+				return false;
+			}
+			const std::string relStr = NormalizeSlashes(PathToUtf8(rel));
+			if (relStr == "." || relStr == ".." || relStr.rfind("../", 0) == 0) {
+				return false;
+			}
+			outRelative = relStr;
+			return true;
 		}
 
 		// path から、prefixes のいずれかに一致する先頭部分（大文字小文字無視）を取り除く
@@ -87,27 +143,129 @@ namespace EngineCore::ResourcePath {
 		return s_Layout;
 	}
 
+	void SetProjectRoot(const std::string& projectRoot) {
+		s_ProjectRoot = NormalizeRootPath(projectRoot);
+	}
+
+	void ClearProjectRoot() {
+		s_ProjectRoot.clear();
+	}
+
+	std::string GetProjectRoot() {
+		return s_ProjectRoot;
+	}
+
+	bool HasProjectRoot() {
+		return !s_ProjectRoot.empty();
+	}
+
+	void SetEngineRoot(const std::string& engineRoot) {
+		s_EngineRoot = NormalizeRootPath(engineRoot);
+	}
+
+	std::string GetEngineRoot() {
+		return s_EngineRoot;
+	}
+
+	std::string ProjectAssetsDir() {
+		return s_ProjectRoot.empty() ? std::string() : JoinRoot(s_ProjectRoot, "Assets/");
+	}
+
+	std::string ProjectScenesDir() {
+		return s_ProjectRoot.empty() ? std::string() : JoinRoot(s_ProjectRoot, "Assets/Scenes/");
+	}
+
+	std::string ProjectScriptsDir() {
+		return s_ProjectRoot.empty() ? std::string() : JoinRoot(s_ProjectRoot, "Assets/Scripts/");
+	}
+
+	std::string ProjectShadersDir() {
+		return s_ProjectRoot.empty() ? std::string() : JoinRoot(s_ProjectRoot, "Assets/Shaders/");
+	}
+
+	std::string ProjectSettingsDir() {
+		return s_ProjectRoot.empty() ? std::string() : JoinRoot(s_ProjectRoot, "Settings/");
+	}
+
 	std::string Asset(const std::string& fileName) {
-		return (s_Layout == Layout::Repository ? "Assets\\" : "Resource\\Asset\\") + fileName;
+		if (s_Layout == Layout::Distribution) {
+			return "Resource\\Asset\\" + fileName;
+		}
+		if (!s_ProjectRoot.empty()) {
+			const std::string enginePath = EngineAssetsBase() + fileName;
+			std::error_code ec;
+			if (std::filesystem::exists(PathFromUtf8(enginePath), ec)) {
+				return enginePath;
+			}
+			return ProjectAssetsDir() + fileName;
+		}
+		return "Assets\\" + fileName;
 	}
 
 	std::string Shader(const std::string& fileName) {
-		return (s_Layout == Layout::Repository ? "Engine/Shader/" : "Resource/Shader/") + fileName;
+		if (s_Layout == Layout::Distribution) {
+			return "Resource/Shader/" + fileName;
+		}
+		if (!s_ProjectRoot.empty()) {
+			const std::string enginePath = EngineShadersBase() + fileName;
+			std::error_code ec;
+			if (std::filesystem::exists(PathFromUtf8(enginePath), ec)) {
+				return enginePath;
+			}
+			return ProjectShadersDir() + fileName;
+		}
+		return "Engine/Shader/" + fileName;
 	}
 
 	std::string Script(const std::string& fileName) {
-		return (s_Layout == Layout::Repository ? "Assets\\Scripts\\" : "Resource\\Script\\") + fileName;
+		if (s_Layout == Layout::Distribution) {
+			return "Resource\\Script\\" + fileName;
+		}
+		if (!s_ProjectRoot.empty()) {
+			return ProjectScriptsDir() + fileName;
+		}
+		return "Assets\\Scripts\\" + fileName;
 	}
 
 	std::string Scene(const std::string& fileName) {
-		return (s_Layout == Layout::Repository ? "Assets\\Scenes\\" : "Resource\\Asset\\Scenes\\") + fileName;
+		if (s_Layout == Layout::Distribution) {
+			return "Resource\\Asset\\Scenes\\" + fileName;
+		}
+		if (!s_ProjectRoot.empty()) {
+			return ProjectScenesDir() + fileName;
+		}
+		return "Assets\\Scenes\\" + fileName;
 	}
 
 	std::string ToRelativeAssetPath(const std::string& path) {
+		if (path.empty()) return "";
+		const std::string normalized = NormalizeSlashes(path);
+		const std::filesystem::path fsPath = PathFromUtf8(normalized);
+		if (fsPath.is_absolute()) {
+			std::string rel;
+			if (!s_ProjectRoot.empty() && TryMakeRelativeToDir(fsPath, ProjectAssetsDir(), rel)) {
+				return rel;
+			}
+			if (TryMakeRelativeToDir(fsPath, EngineAssetsBase(), rel)) {
+				return rel;
+			}
+		}
 		return StripKnownPrefix(path, { "Assets/", "Resource/Asset/" });
 	}
 
 	std::string ToRelativeShaderPath(const std::string& path) {
+		if (path.empty()) return "";
+		const std::string normalized = NormalizeSlashes(path);
+		const std::filesystem::path fsPath = PathFromUtf8(normalized);
+		if (fsPath.is_absolute()) {
+			std::string rel;
+			if (!s_ProjectRoot.empty() && TryMakeRelativeToDir(fsPath, ProjectShadersDir(), rel)) {
+				return rel;
+			}
+			if (TryMakeRelativeToDir(fsPath, EngineShadersBase(), rel)) {
+				return rel;
+			}
+		}
 		return StripKnownPrefix(path, { "Engine/Shader/", "Resource/Shader/" });
 	}
 
@@ -135,6 +293,22 @@ namespace EngineCore::ResourcePath {
 		return Scene(name + ".scene.yaml");
 	}
 
+	bool IsPathUnderDirectory(const std::filesystem::path& target, const std::filesystem::path& baseDir) {
+		std::error_code ec;
+		const std::filesystem::path baseCanon = std::filesystem::weakly_canonical(baseDir, ec);
+		if (ec) return false;
+		const std::filesystem::path resolvedCanon = std::filesystem::weakly_canonical(target, ec);
+		if (ec) return false;
+
+		const std::filesystem::path rel = std::filesystem::relative(resolvedCanon, baseCanon, ec);
+		if (ec || rel.empty()) return false;
+		const std::string relStr = NormalizeSlashes(PathToUtf8(rel));
+		if (relStr == "." || relStr == ".." || relStr.rfind("../", 0) == 0) {
+			return false;
+		}
+		return true;
+	}
+
 	std::string ResolveScenePathInScenesDir(const std::string& sceneName) {
 		if (sceneName.empty()) return "";
 
@@ -155,17 +329,7 @@ namespace EngineCore::ResourcePath {
 			? Scene(name)
 			: Scene(name + ".scene.yaml");
 
-		std::error_code ec;
-		const std::filesystem::path baseDir = std::filesystem::weakly_canonical(PathFromUtf8(Scene("")), ec);
-		if (ec) return "";
-		const std::filesystem::path resolved = std::filesystem::weakly_canonical(PathFromUtf8(candidate), ec);
-		if (ec) return "";
-
-		// resolved が baseDir 配下にあるか検証する（".." トラバーサル防止）
-		const std::filesystem::path rel = std::filesystem::relative(resolved, baseDir, ec);
-		if (ec || rel.empty()) return "";
-		const std::string relStr = NormalizeSlashes(PathToUtf8(rel));
-		if (relStr == ".." || relStr.rfind("../", 0) == 0) {
+		if (!IsPathUnderDirectory(PathFromUtf8(candidate), PathFromUtf8(Scene("")))) {
 			return "";
 		}
 		return candidate;

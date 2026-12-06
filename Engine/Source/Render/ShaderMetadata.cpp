@@ -1,4 +1,5 @@
 #include "ShaderMetadata.h"
+#include "ShaderIncludeHandler.h"
 #include "Engine/Source/Utility/ResourcePath.h"
 #include "Engine/Source/Utility/BinaryStream.h"
 #include "Engine/Source/Utility/Log.h"
@@ -47,12 +48,15 @@ namespace EngineCore::Render {
             }
 
             if (!includeName.empty()) {
-                bool childOpened = false;
-                std::string child = ExpandIncludes(file.parent_path() / includeName, visited, childOpened);
-                if (childOpened) {
-                    result += child;
-                    result += "\n";
-                    continue;
+                const std::filesystem::path resolvedChild = ResolveShaderIncludePath(file.parent_path(), includeName);
+                if (!resolvedChild.empty()) {
+                    bool childOpened = false;
+                    std::string child = ExpandIncludes(resolvedChild, visited, childOpened);
+                    if (childOpened) {
+                        result += child;
+                        result += "\n";
+                        continue;
+                    }
                 }
             }
             result += line;
@@ -196,7 +200,8 @@ namespace EngineCore::Render {
         // include 先（StandardMaterial.hlsli など）の cbuffer・テクスチャも対象にするため、展開してから解析する
         std::set<std::string> visited;
         bool opened = false;
-        std::string content = ExpandIncludes(std::filesystem::path(filePath), visited, opened);
+        const std::filesystem::path fsShaderPath(reinterpret_cast<const char8_t*>(filePath.c_str()));
+        std::string content = ExpandIncludes(fsShaderPath, visited, opened);
         if (!opened) {
             // プロパティ無し・大きさ0。PSO の作成も失敗するので、このシェーダーの物体は描かれない
             Log::Write(Log::Level::Warning, "Failed to open shader for metadata: " + filePath);

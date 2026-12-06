@@ -122,6 +122,9 @@
     <ClCompile Include="Source\Render\ShaderMetadata.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
+    <ClCompile Include="Source\Render\ShaderIncludeHandler.cpp">
+      <Filter>ソース ファイル</Filter>
+    </ClCompile>
     <ClCompile Include="Source\Asset\MeshAsset.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
@@ -254,6 +257,9 @@
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
     <ClInclude Include="Source\Render\ShaderMetadata.h">
+      <Filter>ヘッダー ファイル</Filter>
+    </ClInclude>
+    <ClInclude Include="Source\Render\ShaderIncludeHandler.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
     <ClInclude Include="Public\EngineAPI.h">

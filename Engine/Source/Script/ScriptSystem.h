@@ -86,6 +86,10 @@ namespace EngineCore::Script {
 		// パックから読んだクラスはホットリロードの対象にならない
 		void LoadScriptsFromPack(const void* data, std::size_t size);
 
+		// プロジェクト切替時用: 登録済み全 Lua クラスを ComponentFactory から解除し、監視状態・インスタンスをクリアして Lua VM を再初期化する
+		// （watchdogEnabled / hotReloadEnabled / running の設定フラグは保持する。呼び出し前に全スクリプトインスタンスが破棄済みであること）
+		void Reset();
+
 		// ホットリロード（エディタだけ有効にする）。有効なら Update が HotReloadIntervalSeconds ごとにフォルダを調べ、
 		// 変わったファイルを読み直す・増えたファイルを登録する・消えたファイルのクラスを Missing Script にする
 		static constexpr double HotReloadIntervalSeconds = 0.5;

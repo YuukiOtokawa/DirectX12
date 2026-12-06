@@ -121,3 +121,35 @@ std::string SaveFileDialog(
 	pItem->Release();
 	return filePath;
 }
+
+std::string OpenFolderDialog(const wchar_t* initialDir, HWND ownerWindow) {
+	IFileOpenDialog* pDialog = nullptr;
+	auto rs = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pDialog));
+	if (FAILED(rs) || !pDialog) {
+		return "";
+	}
+
+	DWORD options = 0;
+	if (SUCCEEDED(pDialog->GetOptions(&options))) {
+		pDialog->SetOptions(options | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST);
+	}
+
+	SetDialogInitialDir(pDialog, initialDir);
+
+	rs = pDialog->Show(ownerWindow);
+	if (FAILED(rs)) {
+		pDialog->Release();
+		return "";
+	}
+
+	IShellItem* pItem = nullptr;
+	rs = pDialog->GetResult(&pItem);
+	pDialog->Release();
+	if (FAILED(rs) || !pItem) {
+		return "";
+	}
+
+	std::string folderPath = ExtractUtf8Path(pItem);
+	pItem->Release();
+	return folderPath;
+}

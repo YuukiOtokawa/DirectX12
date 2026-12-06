@@ -2,6 +2,7 @@
 
 #include "Manager/ObjectManager.h"
 #include "Manager/ComponentFactory.h"
+#include "Engine/Source/Scene/SceneManager.h"
 using namespace EngineCore::Manager;
 
 #include "Engine/Source/GameObject/GameObject.h"
@@ -24,6 +25,9 @@ void GUIController::Window::InspectorWindowController::Draw() {
 	bool isActive = selectedObject->IsActive();
 	if (ImGui::Checkbox("###Active", &isActive)) {
 		selectedObject->SetActive(isActive);
+		if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+			sm->MarkDirty();
+		}
 	}
 
 	// GameObject Name
@@ -56,6 +60,9 @@ void GUIController::Window::InspectorWindowController::Draw() {
 		for (const auto& componentName : componentNames) {
 			if (ImGui::MenuItem(componentName.c_str())) {
 				selectedObject->AddComponent(ComponentFactory::GetInstance()->CreateComponent(componentName));
+				if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+					sm->MarkDirty();
+				}
 			}
 		}
 

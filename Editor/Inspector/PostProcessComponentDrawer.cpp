@@ -3,6 +3,9 @@
 #include "ThirdParty/ImGui/Code/imgui.h"
 #include "Engine/Source/Component/PostProcessComponent.h"
 #include "Engine/Source/Render/RenderManager.h"
+#include "Engine/Source/Scene/SceneManager.h"
+#include "Engine/Source/Utility/ResourcePath.h"
+#include "Editor/Utility/FileOperations.h"
 #include "Editor/Utility/FilePicker.h"
 #include "MaterialPropertyInspector.h"
 
@@ -42,6 +45,9 @@ static void DrawPostProcessComponent(EngineCore::General::Component& component) 
 				if (GUIHelper::DrawMaterialProperties(passes[i].material, meta)) {
 					// 値が変わったらバッファをRenderManagerへ反映
 					postProcess.ApplyPassesToRenderManager();
+					if (auto* sceneMgr = EngineCore::Scene::SceneManager::GetInstance()) {
+						sceneMgr->MarkDirty();
+					}
 				}
 				ImGui::Unindent();
 			}
@@ -52,6 +58,9 @@ static void DrawPostProcessComponent(EngineCore::General::Component& component) 
 
 	if (removeIndex != -1) {
 		postProcess.RemovePass((size_t)removeIndex);
+		if (auto* sceneMgr = EngineCore::Scene::SceneManager::GetInstance()) {
+			sceneMgr->MarkDirty();
+		}
 	}
 
 	ImGui::Separator();
@@ -61,14 +70,15 @@ static void DrawPostProcessComponent(EngineCore::General::Component& component) 
 	ImGui::SameLine();
 	if (ImGui::Button("Browse...")) {
 		COMDLG_FILTERSPEC shaderFilter = { L"HLSL Shader Files (*.hlsl)", L"*.hlsl" };
-		std::string selectedPath = OpenFileDialog(&shaderFilter, 1);
+		std::wstring initialDir;
+		if (EngineCore::ResourcePath::HasProjectRoot()) {
+			initialDir = Editor::FileOperations::Utf8ToWide(EngineCore::ResourcePath::ProjectShadersDir());
+		}
+		std::string selectedPath = OpenFileDialog(&shaderFilter, 1, initialDir.empty() ? nullptr : initialDir.c_str());
 		if (!selectedPath.empty()) {
-			std::filesystem::path currentPath = std::filesystem::current_path();
-			std::filesystem::path fullPath(selectedPath);
-			std::filesystem::path relativePath = std::filesystem::relative(fullPath, currentPath);
-
-			std::string relStr = relativePath.generic_string();
-			std::string stemName = fullPath.stem().string();
+			const std::string relStr = EngineCore::ResourcePath::ToRelativeShaderPath(selectedPath);
+			const std::string stemName = Editor::FileOperations::PathToUtf8(
+				Editor::FileOperations::PathFromUtf8(selectedPath).stem());
 
 			strcpy_s(s_NewShaderPath, sizeof(s_NewShaderPath), relStr.c_str());
 			strcpy_s(s_NewName, sizeof(s_NewName), stemName.c_str());
@@ -77,10 +87,18 @@ static void DrawPostProcessComponent(EngineCore::General::Component& component) 
 
 	if (ImGui::Button("Add and Register")) {
 		if (strlen(s_NewName) > 0 && strlen(s_NewShaderPath) > 0) {
-			if (postProcess.AddPass(s_NewName, s_NewShaderPath)) {
+			std::string resolvedShaderPath = s_NewShaderPath;
+			std::error_code ec;
+			if (!std::filesystem::exists(Editor::FileOperations::PathFromUtf8(resolvedShaderPath), ec)) {
+				resolvedShaderPath = EngineCore::ResourcePath::Shader(s_NewShaderPath);
+			}
+			if (postProcess.AddPass(s_NewName, resolvedShaderPath)) {
 				// クリア
 				s_NewName[0] = '\0';
 				s_NewShaderPath[0] = '\0';
+				if (auto* sceneMgr = EngineCore::Scene::SceneManager::GetInstance()) {
+					sceneMgr->MarkDirty();
+				}
 			}
 		}
 	}

@@ -6,6 +6,8 @@
 #include "Material.h"
 #include "ShaderMetadata.h"
 #include "RenderManager.h"
+#include "Engine/Source/Utility/ResourcePath.h"
+#include "Editor/Utility/FileOperations.h"
 #include "Editor/Utility/FilePicker.h"
 
 namespace GUIHelper {
@@ -96,7 +98,11 @@ namespace GUIHelper {
 
             if (ImGui::Button("Select")) {
                 COMDLG_FILTERSPEC texFilter[] = { { L"Texture Files", L"*.dds;*.png;*.jpg;*.jpeg;*.bmp;*.tga" } };
-                std::string path = OpenFileDialog(texFilter, _countof(texFilter));
+                std::wstring initialDir;
+                if (EngineCore::ResourcePath::HasProjectRoot()) {
+                    initialDir = Editor::FileOperations::Utf8ToWide(EngineCore::ResourcePath::ProjectAssetsDir());
+                }
+                std::string path = OpenFileDialog(texFilter, _countof(texFilter), initialDir.empty() ? nullptr : initialDir.c_str());
                 if (!path.empty() && rm) {
                     std::shared_ptr<EngineCore::Render::Types::TEXTURE> t = rm->LoadTexture(path.c_str());
                     if (t) {

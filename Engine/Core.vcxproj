@@ -111,6 +111,7 @@
     <ClCompile Include="Source\Render\RenderSystem.cpp" />
     <ClCompile Include="Source\Utility\WorldInitializer.cpp" />
     <ClCompile Include="Source\Render\ShaderMetadata.cpp" />
+    <ClCompile Include="Source\Render\ShaderIncludeHandler.cpp" />
     <ClCompile Include="Source\Asset\MeshAsset.cpp" />
     <ClCompile Include="Source\Scene\SceneManager.cpp" />
     <ClCompile Include="Source\Scene\SceneSerializer.cpp" />
@@ -157,6 +158,7 @@
     <ClInclude Include="Source\Render\RenderSystem.h" />
     <ClInclude Include="Source\Utility\WorldInitializer.h" />
     <ClInclude Include="Source\Render\ShaderMetadata.h" />
+    <ClInclude Include="Source\Render\ShaderIncludeHandler.h" />
     <ClInclude Include="Public\EngineAPI.h" />
     <ClInclude Include="Source\Utility\ResourcePath.h" />
     <ClInclude Include="Source\Utility\Log.h" />

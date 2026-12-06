@@ -11,6 +11,7 @@
 #include "Engine/Source/Script/ScriptSystem.h"
 #include "Engine/Source/Manager/ObjectManager.h"
 #include "Engine/Source/GameObject/GameObject.h"
+#include "Engine/Source/Scene/SceneManager.h"
 
 // Lua のスクリプト（ScriptComponent）の Inspector。全クラス共通（仕様書「スクリプト機能」Phase 3）
 // Class:Property で宣言したプロパティを、宣言順に型に合った部品で表示・編集する
@@ -173,10 +174,16 @@ namespace {
 				ImGui::SameLine();
 				if (ImGui::SmallButton("Reset")) {
 					system->ResetProperty(handle, property);
+					if (auto* sceneMgr = EngineCore::Scene::SceneManager::GetInstance()) {
+						sceneMgr->MarkDirty();
+					}
 				}
 			}
 			else if (DrawPropertyEditor(property, value)) {
 				system->SetProperty(handle, property, value);
+				if (auto* sceneMgr = EngineCore::Scene::SceneManager::GetInstance()) {
+					sceneMgr->MarkDirty();
+				}
 			}
 
 			if (!property.tooltip.empty() && ImGui::IsItemHovered()) {

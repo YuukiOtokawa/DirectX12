@@ -110,6 +110,7 @@ namespace EngineCore::Scene {
 		}
 
 		SetCurrentScenePath(filePath);
+		ClearDirty();
 		Log::Write(Log::Level::Info, "[Scene] Saved scene: " + filePath);
 		return true;
 	}
@@ -170,6 +171,7 @@ namespace EngineCore::Scene {
 		if (!parsedName.empty()) {
 			m_CurrentSceneName = parsedName;
 		}
+		ClearDirty();
 		Log::Write(Log::Level::Info, "[Scene] Loaded scene: " + resolvedPath);
 		return true;
 	}
@@ -211,6 +213,7 @@ namespace EngineCore::Scene {
 			postProcessObj->AddComponent<General::PostProcessComponent>();
 		}
 
+		ClearDirty();
 		Log::Write(Log::Level::Info, "[Scene] Created new scene.");
 	}
 

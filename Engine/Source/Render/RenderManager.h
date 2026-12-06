@@ -372,6 +372,8 @@ namespace EngineCore::Render {
 		ID3D12PipelineState* GetOrCreateShadowPipeline(const std::string& shaderFile);
 		// 再コンパイルし、成功したときだけ同じシェーダーファイルの既存PSOを全て差し替える
 		bool ReloadPipeline(const std::string& shaderFile, RenderPassType passType, CullMode cullMode = CullMode::Back);
+		// プロジェクト切替時用: カスタムPSO・メタデータ・影エントリキャッシュ・解放待ちPSOを破棄する（内蔵固定PSOは保持）。呼び出し前に WaitGPU() が必須
+		void ClearCustomPipelines();
 		ComPtr<ID3D12PipelineState> CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType = RenderPassType::DeferredOpaque, const char* vsEntry = "vtx", const char* psEntry = "pix", CullMode cullMode = CullMode::Back, bool wireframe = false);
 		void ResolveDeferredLighting();
 		[[deprecated("Use BeginForwardOpaquePass or BeginForwardTransparentPass instead")]]void BeginForwardPass(); // TODO : Delete
@@ -482,7 +484,8 @@ namespace EngineCore::Render {
 
 		static std::string MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode, bool wireframe = false);
 		// パス種別からRTV構成を決めてPSOを作る（キャッシュには触らない）
-		ComPtr<ID3D12PipelineState> CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode);
+		ComPtr<ID3D12PipelineState> CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode, bool wireframe = false);
+		bool HasShadowEntry(const std::string& shaderFile);
 
 		BloomSettings m_BloomSettings;
 	};

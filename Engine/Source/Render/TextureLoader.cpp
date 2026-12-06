@@ -13,6 +13,23 @@ using namespace DirectX;
 
 namespace EngineCore::Render {
 
+	static std::wstring Utf8ToWide(const char* utf8)
+	{
+		if (!utf8 || utf8[0] == '\0') {
+			return {};
+		}
+		const int len = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
+		if (len <= 0) {
+			return {};
+		}
+		std::wstring wide(static_cast<size_t>(len), L'\0');
+		MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide.data(), len);
+		if (!wide.empty() && wide.back() == L'\0') {
+			wide.pop_back();
+		}
+		return wide;
+	}
+
 	// ブロック圧縮フォーマットの bits-per-pixel / ブロックサイズ(px)を判定
 	// （BC1系=4bpp, BC2/3/5/6H/7系=8bpp、いずれも4x4ブロック。非圧縮は32bpp/block=1として扱う）
 	static void GetBlockCompressionInfo(DXGI_FORMAT format, unsigned int& bpp, unsigned int& block)
@@ -126,21 +143,22 @@ namespace EngineCore::Render {
 		ScratchImage image;
 		std::vector<D3D12_SUBRESOURCE_DATA> subresouceData;
 
-		// 長すぎるパスは切り詰める。その場合はファイルが見つからない失敗として扱われる
-		wchar_t wFileName[MAX_PATH];
-		size_t size;
-		mbstowcs_s(&size, wFileName, fileName, _TRUNCATE);
+		const std::wstring wFileName = Utf8ToWide(fileName);
+		if (wFileName.empty()) {
+			Log::Write(Log::Level::Error, std::string("Failed to load texture (invalid path): ") + (fileName ? fileName : ""));
+			return nullptr;
+		}
 
 		const std::string extension = GetLowerExtension(fileName);
 		HRESULT hr = (extension == ".dds")
-			? LoadDDSTextureFromFile(device, wFileName, &texture->Resource, ddsData, subresouceData)
-			: LoadImageTextureFromFile(device, wFileName, extension == ".tga", &texture->Resource, image, subresouceData);
+			? LoadDDSTextureFromFile(device, wFileName.c_str(), &texture->Resource, ddsData, subresouceData)
+			: LoadImageTextureFromFile(device, wFileName.c_str(), extension == ".tga", &texture->Resource, image, subresouceData);
 		if (FAILED(hr)) {
 			Log::Write(Log::Level::Error, std::string("Failed to load texture: ") + fileName + " (" + Log::FormatHresult(hr) + ")");
 			return nullptr;
 		}
 
-		texture->Resource->SetName(wFileName);
+		texture->Resource->SetName(wFileName.c_str());
 
 		D3D12_RESOURCE_DESC desc = texture->Resource->GetDesc();
 

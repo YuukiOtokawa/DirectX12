@@ -129,6 +129,10 @@ namespace EngineCore::Script {
 			return std::string(reinterpret_cast<const char*>(text.data()), text.size());
 		}
 
+		fs::path PathFromUtf8(const std::string& utf8) {
+			return fs::path(reinterpret_cast<const char8_t*>(utf8.c_str()));
+		}
+
 		bool IsLuaFile(const fs::path& path) {
 			std::wstring extension = path.extension().wstring();
 			std::transform(extension.begin(), extension.end(), extension.begin(),
@@ -631,7 +635,7 @@ namespace EngineCore::Script {
 
 		// スクリプトのフォルダを調べ、増えた・変わったファイルを読み込み、消えたファイルのクラスを Missing にする
 		void Scan() {
-			const fs::path root = EngineCore::ResourcePath::Script("");
+			const fs::path root = PathFromUtf8(EngineCore::ResourcePath::Script(""));
 
 			std::map<fs::path, fs::file_time_type> current;
 			std::error_code ec;
@@ -682,6 +686,33 @@ namespace EngineCore::Script {
 				LoadFile(root, path, file);
 			}
 		}
+
+		void InitializeLuaState() {
+			// io / os / package / debug は開かない（ファイル・プロセス・DLL を触れるため）
+			lua.open_libraries(sol::lib::base, sol::lib::table, sol::lib::string,
+				sol::lib::math, sol::lib::utf8, sol::lib::coroutine);
+
+			lua_State* L = lua.lua_state();
+
+			// base のうち、ファイルを読む関数と、バイトコードを読める load は消す
+			lua_pushnil(L);
+			lua_setglobal(L, "dofile");
+			lua_pushnil(L);
+			lua_setglobal(L, "loadfile");
+			lua_pushnil(L);
+			lua_setglobal(L, "load");
+
+			lua_register(L, "print", LuaPrint);
+
+			lua_newtable(L);
+			RegisterLogFunction(L, "Info", EngineCore::Log::Level::Info);
+			RegisterLogFunction(L, "Warning", EngineCore::Log::Level::Warning);
+			RegisterLogFunction(L, "Error", EngineCore::Log::Level::Error);
+			lua_setglobal(L, "Log");
+
+			// GameObject / Transform / Vector3 と、クラスの仕組み（Script / Type / Time / Input）
+			RunPrelude(RegisterBindings(lua));
+		}
 	};
 
 	ScriptSystem* ScriptSystem::GetInstance() {
@@ -689,33 +720,7 @@ namespace EngineCore::Script {
 	}
 
 	ScriptSystem::ScriptSystem() : m_Impl(std::make_unique<Impl>()) {
-		sol::state& lua = m_Impl->lua;
-
-		// io / os / package / debug は開かない（ファイル・プロセス・DLL を触れるため）
-		lua.open_libraries(sol::lib::base, sol::lib::table, sol::lib::string,
-			sol::lib::math, sol::lib::utf8, sol::lib::coroutine);
-
-		lua_State* L = lua.lua_state();
-
-		// base のうち、ファイルを読む関数と、バイトコードを読める load は消す
-		lua_pushnil(L);
-		lua_setglobal(L, "dofile");
-		lua_pushnil(L);
-		lua_setglobal(L, "loadfile");
-		lua_pushnil(L);
-		lua_setglobal(L, "load");
-
-		lua_register(L, "print", LuaPrint);
-
-		lua_newtable(L);
-		RegisterLogFunction(L, "Info", EngineCore::Log::Level::Info);
-		RegisterLogFunction(L, "Warning", EngineCore::Log::Level::Warning);
-		RegisterLogFunction(L, "Error", EngineCore::Log::Level::Error);
-		lua_setglobal(L, "Log");
-
-		// GameObject / Transform / Vector3 と、クラスの仕組み（Script / Type / Time / Input）
-		m_Impl->RunPrelude(RegisterBindings(lua));
-
+		m_Impl->InitializeLuaState();
 		s_Instance = this;
 	}
 
@@ -756,6 +761,38 @@ namespace EngineCore::Script {
 
 	void ScriptSystem::LoadScriptsFromPack(const void* data, std::size_t size) {
 		m_Impl->LoadPack(data, size);
+	}
+
+	void ScriptSystem::Reset() {
+		if (auto* factory = Manager::ComponentFactory::GetInstance()) {
+			for (const auto& className : m_Impl->classNames) {
+				factory->UnregisterComponent(className);
+			}
+			for (const auto& className : m_Impl->missingClasses) {
+				factory->UnregisterComponent(className);
+			}
+		}
+
+		m_Impl->files.clear();
+		m_Impl->classNames.clear();
+		m_Impl->classOwners.clear();
+		m_Impl->missingClasses.clear();
+		m_Impl->instances.clear();
+		m_Impl->nextHandle = 1;
+		m_Impl->nextPoll = {};
+		m_Impl->warnedMissingFolder = false;
+		m_Impl->deferAwake = false;
+
+		m_Impl->refCall = LUA_NOREF;
+		m_Impl->refCreateInstance = LUA_NOREF;
+		m_Impl->refDestroyInstance = LUA_NOREF;
+		m_Impl->refRegisterClass = LUA_NOREF;
+		m_Impl->refReloadClass = LUA_NOREF;
+		m_Impl->refSetLoading = LUA_NOREF;
+
+		m_Impl->lua = sol::state();
+		m_Impl->InitializeLuaState();
+		SetWatchdogEnabled(m_Impl->watchdogEnabled);
 	}
 
 	void ScriptSystem::SetHotReloadEnabled(bool enabled) {

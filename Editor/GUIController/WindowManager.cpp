@@ -14,6 +14,7 @@
 #include "LogWindowController.h"
 #include "SystemInfoWindowController.h"
 #include "FrameProfilerWindowController.h"
+#include "ProjectWindowController.h"
 
 using namespace GUIController::Window;
 using namespace GUIController::Gui;
@@ -27,6 +28,7 @@ void WindowManager::Initialize() {
 	NewWindow<LogWindowController>();
 	NewWindow<SystemInfoWindowController>();
 	NewWindow<FrameProfilerWindowController>();
+	NewWindow<ProjectWindowController>();
 }
 
 void WindowManager::Draw() {
