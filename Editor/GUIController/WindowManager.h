@@ -16,6 +16,9 @@ namespace GUIController::Window {
 				template<class T, class... Args>
 				T* NewWindow(Args&&... args);
 
+				template<class T>
+				T* FindWindow() const;
+
 				void Initialize();
 				void Draw();
 				void DrawWindows();
@@ -31,6 +34,16 @@ namespace GUIController::Window {
 				auto newWindow = std::make_shared<T>(std::forward<Args>(args)...);
 				m_Windows.push_back(newWindow);
 				return newWindow.get();
+			}
+
+			template<class T>
+			inline T* WindowManager::FindWindow() const {
+				for (const auto& window : m_Windows) {
+					if (auto* casted = dynamic_cast<T*>(window.get())) {
+						return casted;
+					}
+				}
+				return nullptr;
 			}
 
 }

@@ -10,6 +10,8 @@
 #include "ThirdParty/ImGuizmo/ImGuizmo.h"
 
 #include "RenderManager.h"
+#include "Engine/Source/Utility/ResourcePath.h"
+#include "Editor/Utility/FileOperations.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -153,6 +155,7 @@ void ImGuiController::Initialize(HWND hWnd) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
@@ -214,13 +217,15 @@ void ImGuiController::Initialize(HWND hWnd) {
     }
 }
 
-void ImGuiController::BeginFrame() {
+void ImGuiController::BeginFrame(bool drawDockspace) {
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
 
-    DrawDockspace();
+    if (drawDockspace) {
+        DrawDockspace();
+    }
 }
 
 void ImGuiController::EndFrame() {
@@ -264,10 +269,104 @@ void ImGuiController::DrawDockspace() {
     ImGui::Begin("DockSpace", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoBackground);
 
     m_DockspaceID = ImGui::GetID("DockSpace");
+    if (m_PendingBuildDefaultLayout) {
+        m_PendingBuildDefaultLayout = false;
+        BuildDefaultDockLayout();
+    }
     ImGuiDockNodeFlags dockspaceFlags = ImGuiDockNodeFlags_PassthruCentralNode;
     ImGui::DockSpace(m_DockspaceID, ImVec2(0.0f, 0.0f), dockspaceFlags);
 
     ImGui::End();
+}
+
+void ImGuiController::BuildDefaultDockLayout() {
+    if (m_DockspaceID == 0) {
+        return;
+    }
+
+    ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+    ImVec2 size = mainViewport->WorkSize;
+    if (size.x <= 0.0f || size.y <= 0.0f) {
+        size = ImVec2(1280.0f, 720.0f);
+    }
+
+    ImGui::DockBuilderRemoveNode(m_DockspaceID);
+    ImGui::DockBuilderAddNode(m_DockspaceID, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(m_DockspaceID, size);
+
+    ImGuiID dockMain = m_DockspaceID;
+    ImGuiID dockLeft = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Left, 0.20f, nullptr, &dockMain);
+    ImGuiID dockRight = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, 0.25f, nullptr, &dockMain);
+    ImGuiID dockBottom = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down, 0.28f, nullptr, &dockMain);
+
+    ImGui::DockBuilderDockWindow(m_DefaultDockLabels.hierarchy.c_str(), dockLeft);
+    ImGui::DockBuilderDockWindow(m_DefaultDockLabels.inspector.c_str(), dockRight);
+    ImGui::DockBuilderDockWindow(m_DefaultDockLabels.project.c_str(), dockBottom);
+    ImGui::DockBuilderDockWindow(m_DefaultDockLabels.log.c_str(), dockBottom);
+    ImGui::DockBuilderDockWindow(m_DefaultDockLabels.sceneView.c_str(), dockMain);
+    ImGui::DockBuilderDockWindow(m_DefaultDockLabels.gameView.c_str(), dockMain);
+
+    ImGui::DockBuilderFinish(m_DockspaceID);
+}
+
+void ImGuiController::ApplyProjectLayout(const std::filesystem::path& projectSettingsDir) {
+    ImGui::ClearIniSettings();
+    if (m_DockspaceID != 0) {
+        ImGui::DockBuilderRemoveNode(m_DockspaceID);
+    }
+
+    std::error_code ec;
+    const std::filesystem::path projectIni = projectSettingsDir / "imgui.ini";
+    if (!projectSettingsDir.empty() && std::filesystem::is_regular_file(projectIni, ec)) {
+        const std::string iniUtf8 = Editor::FileOperations::PathToUtf8(projectIni);
+        ImGui::LoadIniSettingsFromDisk(iniUtf8.c_str());
+        m_PendingBuildDefaultLayout = false;
+        ImGui::GetIO().WantSaveIniSettings = false;
+        return;
+    }
+
+    const std::string engineRoot = EngineCore::ResourcePath::GetEngineRoot();
+    if (!engineRoot.empty()) {
+        const std::filesystem::path defaultIni =
+            Editor::FileOperations::PathFromUtf8(engineRoot) / "Settings" / "default_imgui.ini";
+        if (std::filesystem::is_regular_file(defaultIni, ec)) {
+            const std::string iniUtf8 = Editor::FileOperations::PathToUtf8(defaultIni);
+            ImGui::LoadIniSettingsFromDisk(iniUtf8.c_str());
+            m_PendingBuildDefaultLayout = false;
+            ImGui::GetIO().WantSaveIniSettings = false;
+            return;
+        }
+    }
+
+    m_PendingBuildDefaultLayout = true;
+    ImGui::GetIO().WantSaveIniSettings = false;
+}
+
+void ImGuiController::SaveLayoutToCurrentProject(const std::filesystem::path& projectSettingsDir) {
+    if (projectSettingsDir.empty()) {
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(projectSettingsDir, ec);
+    const std::filesystem::path projectIni = projectSettingsDir / "imgui.ini";
+    const std::string iniUtf8 = Editor::FileOperations::PathToUtf8(projectIni);
+    ImGui::SaveIniSettingsToDisk(iniUtf8.c_str());
+    ImGui::GetIO().WantSaveIniSettings = false;
+}
+
+void ImGuiController::SaveLayoutIfWanted(const std::filesystem::path& projectSettingsDir) {
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.WantSaveIniSettings) {
+        SaveLayoutToCurrentProject(projectSettingsDir);
+    }
+}
+
+void ImGuiController::ResetLayout() {
+    ImGui::ClearIniSettings();
+    if (m_DockspaceID != 0) {
+        ImGui::DockBuilderRemoveNode(m_DockspaceID);
+    }
+    m_PendingBuildDefaultLayout = true;
 }
 
 

@@ -16,3 +16,7 @@ std::string SaveFileDialog(
 	const wchar_t* defaultFileName = nullptr,
 	const wchar_t* initialDir = nullptr,
 	HWND ownerWindow = nullptr);
+
+std::string OpenFolderDialog(
+	const wchar_t* initialDir = nullptr,
+	HWND ownerWindow = nullptr);

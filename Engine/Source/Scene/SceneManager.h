@@ -19,6 +19,7 @@ namespace EngineCore::Scene {
 		std::string m_CurrentScenePath;
 		std::string m_CurrentSceneName;
 		std::optional<std::string> m_PendingSceneLoad;
+		bool m_IsDirty = false;
 
 	public:
 		static SceneManager* GetInstance() { return s_Instance; }
@@ -53,6 +54,10 @@ namespace EngineCore::Scene {
 		const std::string& GetCurrentScenePath() const { return m_CurrentScenePath; }
 		const std::string& GetCurrentSceneName() const { return m_CurrentSceneName; }
 		void SetCurrentScenePath(const std::string& filePath);
+
+		bool IsDirty() const { return m_IsDirty; }
+		void MarkDirty() { m_IsDirty = true; }
+		void ClearDirty() { m_IsDirty = false; }
 	};
 
 }

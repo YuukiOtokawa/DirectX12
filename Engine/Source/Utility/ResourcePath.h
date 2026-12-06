@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 #include "Engine/Public/EngineAPI.h"
@@ -24,6 +25,23 @@ namespace EngineCore::ResourcePath {
 	ENGINE_API void SetLayout(Layout layout);
 	ENGINE_API Layout GetLayout();
 
+	// プロジェクトルート設定（UTF-8 パス、末尾スラッシュは正規化）
+	ENGINE_API void SetProjectRoot(const std::string& projectRoot);
+	ENGINE_API void ClearProjectRoot();
+	ENGINE_API std::string GetProjectRoot();
+	ENGINE_API bool HasProjectRoot();
+
+	// エンジン標準ルート（exe 位置から Engine/Shader を上方探索して決定）
+	ENGINE_API void SetEngineRoot(const std::string& engineRoot);
+	ENGINE_API std::string GetEngineRoot();
+
+	// プロジェクト固有のディレクトリ取得（プロジェクト未選択時は空文字）
+	ENGINE_API std::string ProjectAssetsDir();   // <ProjectRoot>/Assets/
+	ENGINE_API std::string ProjectScenesDir();   // <ProjectRoot>/Assets/Scenes/
+	ENGINE_API std::string ProjectScriptsDir();  // <ProjectRoot>/Assets/Scripts/
+	ENGINE_API std::string ProjectShadersDir();  // <ProjectRoot>/Assets/Shaders/
+	ENGINE_API std::string ProjectSettingsDir(); // <ProjectRoot>/Settings/
+
 	// 参照先ディレクトリを前に付けたパスを返す
 	ENGINE_API std::string Asset(const std::string& fileName);
 	ENGINE_API std::string Shader(const std::string& fileName);
@@ -41,6 +59,8 @@ namespace EngineCore::ResourcePath {
 	ENGINE_API std::string ResolveScenePath(const std::string& sceneNameOrPath);
 	// スクリプト用：シーンフォルダ配下のシーン名のみを許可して解決する（".." 等で外に出る場合は空文字を返す）
 	ENGINE_API std::string ResolveScenePathInScenesDir(const std::string& sceneName);
+	// target が baseDir 配下にあるか検証する（".." トラバーサル防止）
+	ENGINE_API bool IsPathUnderDirectory(const std::filesystem::path& target, const std::filesystem::path& baseDir);
 	// シーンファイルのパスからシーン名（".scene.yaml" や ".yaml" を除いた名前）を取り出す
 	ENGINE_API std::string ExtractSceneName(const std::string& filePath);
 

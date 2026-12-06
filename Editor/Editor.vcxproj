@@ -48,6 +48,16 @@
   <PropertyGroup>
     <TargetName>EngineEditor</TargetName>
   </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(AsteroidRoot)ThirdParty\yaml-cpp\Code\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(AsteroidRoot)ThirdParty\yaml-cpp\Code\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Component\EditorCameraController.cpp" />
     <ClCompile Include="GUIController\GraphicsDebugWindowController.cpp" />
@@ -75,6 +85,10 @@
     <ClCompile Include="GUIController\SystemInfoWindowController.cpp" />
     <ClCompile Include="GUIController\FrameProfilerWindowController.cpp" />
     <ClCompile Include="Utility\SystemMonitor.cpp" />
+    <ClCompile Include="Utility\FileOperations.cpp" />
+    <ClCompile Include="Project\ProjectManager.cpp" />
+    <ClCompile Include="GUIController\ProjectHubView.cpp" />
+    <ClCompile Include="GUIController\ProjectWindowController.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Component\EditorCameraController.h" />
@@ -96,6 +110,10 @@
     <ClInclude Include="GUIController\SystemInfoWindowController.h" />
     <ClInclude Include="GUIController\FrameProfilerWindowController.h" />
     <ClInclude Include="Utility\SystemMonitor.h" />
+    <ClInclude Include="Utility\FileOperations.h" />
+    <ClInclude Include="Project\ProjectManager.h" />
+    <ClInclude Include="GUIController\ProjectHubView.h" />
+    <ClInclude Include="GUIController\ProjectWindowController.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Engine\Core.vcxproj">
@@ -109,6 +127,10 @@
     <ProjectReference Include="..\ThirdParty\ImGuizmo\ImGuizmo.vcxproj">
       <Project>{9f3b8c2a-6d41-4e7f-a825-3c1e9d5b4a02}</Project>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+    <ProjectReference Include="..\ThirdParty\yaml-cpp\yaml-cpp.vcxproj">
+      <Project>{1160a550-1277-485a-9893-ebecae3ca89a}</Project>
+      <LinkLibraryDependencies>true</LinkLibraryDependencies>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

@@ -2,6 +2,7 @@
 
 #include "ThirdParty/ImGui/Code/imgui.h"
 #include "Engine/Source/Manager/ObjectManager.h"
+#include "Engine/Source/Scene/SceneManager.h"
 
 #include <optional>
 #include <string>
@@ -37,6 +38,9 @@ class ObjectNameEditor {
         for (const auto& entry : manager->GetObjects()) {
             if (entry.object && entry.object->GetID() == *s_ObjectID) {
                 entry.object->SetName(s_Buffer.data());
+                if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+                    sm->MarkDirty();
+                }
                 break;
             }
         }

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <utility>
 #include <vector>
 
@@ -21,9 +22,13 @@ namespace AssetPipeline {
 			std::string textureBaseColor;
 		};
 
+		std::filesystem::path PathFromUtf8(const std::string& utf8) {
+			return std::filesystem::path(reinterpret_cast<const char8_t*>(utf8.c_str()));
+		}
+
 		// .mtl から、マテリアル名とベースカラーのテクスチャ名を読む
 		bool LoadMaterialTextures(const std::string& fileName, std::vector<ObjMaterial>& materials) {
-			FILE* file = fopen(fileName.c_str(), "rt");
+			FILE* file = _wfopen(PathFromUtf8(fileName).c_str(), L"rt");
 			if (!file) return false;
 
 			char str[256];
@@ -50,7 +55,7 @@ namespace AssetPipeline {
 		const size_t lastSlash = sourcePath.find_last_of("\\/");
 		const std::string dir = lastSlash == std::string::npos ? std::string() : sourcePath.substr(0, lastSlash + 1);
 
-		FILE* file = fopen(sourcePath.c_str(), "rt");
+		FILE* file = _wfopen(PathFromUtf8(sourcePath).c_str(), L"rt");
 		if (!file) return false;
 
 		unsigned int posNum = 0;

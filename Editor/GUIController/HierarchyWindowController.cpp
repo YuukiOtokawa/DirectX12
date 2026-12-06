@@ -2,6 +2,7 @@
 #include "ObjectNameEditor.h"
 
 #include "Engine/Source/Manager/ObjectManager.h"
+#include "Engine/Source/Scene/SceneManager.h"
 #include "Editor/EditorApp.h"
 using namespace EngineCore::Manager;
 
@@ -12,6 +13,9 @@ void GUIController::Window::HierarchyWindowController::Draw() {
 
 	if (ImGui::Button("Create Object")) {
 		ObjectManager::GetInstance()->CreateObject();
+		if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+			sm->MarkDirty();
+		}
 	}
 
 	auto& objects = ObjectManager::GetInstance()->GetObjects();
@@ -29,8 +33,12 @@ void GUIController::Window::HierarchyWindowController::Draw() {
 		const auto objectKey = std::to_string(raw->GetID());
 		ImGui::PushID(objectKey.c_str());
 		auto isActive = raw->IsActive();
-		ImGui::Checkbox("##Active", &isActive);
-		raw->SetActive(isActive);
+		if (ImGui::Checkbox("##Active", &isActive)) {
+			raw->SetActive(isActive);
+			if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+				sm->MarkDirty();
+			}
+		}
 		ImGui::SameLine();
 		const bool isSelected = raw == ObjectManager::GetInstance()->GetSelectedObject();
 		if (Gui::ObjectNameEditor::Draw(*raw, isSelected, isSelected)) {
@@ -41,6 +49,9 @@ void GUIController::Window::HierarchyWindowController::Draw() {
 			const bool canDelete = !editorCameraID || raw->GetID() != *editorCameraID;
 			if (ImGui::MenuItem("Delete", nullptr, false, canDelete)) {
 				ObjectManager::GetInstance()->RequestRemoveObject(raw->GetID());
+				if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+					sm->MarkDirty();
+				}
 			}
 			ImGui::EndPopup();
 		}
@@ -51,6 +62,9 @@ void GUIController::Window::HierarchyWindowController::Draw() {
 	if (ImGui::BeginPopupContextWindow("HierarchyContextMenu", ImGuiPopupFlags_NoOpenOverItems)) {
 		if (ImGui::MenuItem("New GameObject")) {
 			ObjectManager::GetInstance()->CreateObject();
+			if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+				sm->MarkDirty();
+			}
 		}
 		ImGui::EndPopup();
 	}

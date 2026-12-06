@@ -7,6 +7,7 @@
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "Engine/Source/GameObject/GameObject.h"
 #include "Engine/Source/Input/Input.h"
+#include "Engine/Source/Scene/SceneManager.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -277,6 +278,9 @@ namespace GUIController::Window {
             DirectX::XMStoreFloat3(&newPos, outTransVec);
             if (IsFiniteFloat3(newPos)) {
                 transform->SetPosition(Vector3(newPos.x, newPos.y, newPos.z));
+                if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+                    sm->MarkDirty();
+                }
             }
         } else if (m_Operation == GizmoOperation::Rotate) {
             DirectX::XMFLOAT4X4 rotMatF{};
@@ -285,6 +289,9 @@ namespace GUIController::Window {
                 const Vector3 newRot = ExtractRollPitchYawFromRotationMatrix(rotMatF);
                 if (std::isfinite(newRot.x) && std::isfinite(newRot.y) && std::isfinite(newRot.z)) {
                     transform->SetRotation(newRot);
+                    if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+                        sm->MarkDirty();
+                    }
                 }
             }
         } else if (m_Operation == GizmoOperation::Scale) {
@@ -295,6 +302,9 @@ namespace GUIController::Window {
                     SanitizeScaleComponent(newScale.x),
                     SanitizeScaleComponent(newScale.y),
                     SanitizeScaleComponent(newScale.z)));
+                if (auto* sm = EngineCore::Scene::SceneManager::GetInstance()) {
+                    sm->MarkDirty();
+                }
             }
         }
     }

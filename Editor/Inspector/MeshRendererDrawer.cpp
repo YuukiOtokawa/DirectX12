@@ -3,7 +3,9 @@
 #include "ThirdParty/ImGui/Code/imgui.h"
 #include "Engine/Source/Component/Polygon/MeshRenderer.h"
 #include "Engine/Source/Render/RenderManager.h"
+#include "Engine/Source/Scene/SceneManager.h"
 #include "Engine/Source/Utility/ResourcePath.h"
+#include "Editor/Utility/FileOperations.h"
 #include "Editor/Utility/FilePicker.h"
 #include "MaterialPropertyInspector.h"
 
@@ -24,9 +26,17 @@ static void DrawMeshRenderer(EngineCore::General::Component& component) {
 	auto& material = meshRenderer.GetMaterial();
 	auto renderManager = EngineCore::Render::RenderManager::GetInstance();
 
+	auto* sceneMgr = EngineCore::Scene::SceneManager::GetInstance();
+	auto markDirty = [sceneMgr]() {
+		if (sceneMgr) {
+			sceneMgr->MarkDirty();
+		}
+	};
+
 	bool castShadows = meshRenderer.GetCastShadows();
 	if (ImGui::Checkbox("Cast Shadows", &castShadows)) {
 		meshRenderer.SetCastShadows(castShadows);
+		markDirty();
 	}
 
 	// --- Render Pass Picker ---
@@ -37,6 +47,7 @@ static void DrawMeshRenderer(EngineCore::General::Component& component) {
 	if (ImGui::Combo("##RenderPass", &currentPassType, passTypeNames, _countof(passTypeNames))) {
 		// PSOは描画時にシェーダー×パス種別で引き直されるので、ここでは種別を変えるだけ
 		material.SetRenderPassType(static_cast<EngineCore::Render::RenderPassType>(currentPassType));
+		markDirty();
 	}
 
 	// --- Cull Mode Picker ---
@@ -47,6 +58,7 @@ static void DrawMeshRenderer(EngineCore::General::Component& component) {
 	if (ImGui::Combo("##CullMode", &currentCullMode, cullModeNames, _countof(cullModeNames))) {
 		// PSOは描画時にシェーダー×パス種別×CullModeで引き直されるので、ここでは値を変えるだけ
 		material.SetCullMode(static_cast<EngineCore::Render::CullMode>(currentCullMode));
+		markDirty();
 	}
 
 	// --- Shader Picker ---
@@ -54,11 +66,16 @@ static void DrawMeshRenderer(EngineCore::General::Component& component) {
 	ImGui::SameLine();
 	if (ImGui::Button("Select Shader")) {
 		COMDLG_FILTERSPEC shaderFilter[] = { { L"HLSL Files (*.hlsl)", L"*.hlsl" }, { L"All Files", L"*.*" } };
-		std::string path = OpenFileDialog(shaderFilter, _countof(shaderFilter));
+		std::wstring initialDir;
+		if (EngineCore::ResourcePath::HasProjectRoot()) {
+			initialDir = Editor::FileOperations::Utf8ToWide(EngineCore::ResourcePath::ProjectShadersDir());
+		}
+		std::string path = OpenFileDialog(shaderFilter, _countof(shaderFilter), initialDir.empty() ? nullptr : initialDir.c_str());
 		// 同じファイルを選び直したときも再コンパイルされる（ホットリロード）
 		if (!path.empty() && renderManager &&
 			renderManager->ReloadPipeline(path, material.GetRenderPassType(), material.GetCullMode())) {
 			material.SetShaderFile(path);
+			markDirty();
 		}
 	}
 	ImGui::SameLine();
@@ -77,11 +94,16 @@ static void DrawMeshRenderer(EngineCore::General::Component& component) {
 	}
 	if (ImGui::Button("Select Texture")) {
 		COMDLG_FILTERSPEC texFilter[] = { { L"Texture Files", L"*.dds;*.png;*.jpg;*.jpeg;*.bmp;*.tga" } };
-		std::string path = OpenFileDialog(texFilter, _countof(texFilter));
+		std::wstring initialDir;
+		if (EngineCore::ResourcePath::HasProjectRoot()) {
+			initialDir = Editor::FileOperations::Utf8ToWide(EngineCore::ResourcePath::ProjectAssetsDir());
+		}
+		std::string path = OpenFileDialog(texFilter, _countof(texFilter), initialDir.empty() ? nullptr : initialDir.c_str());
 		if (!path.empty() && renderManager) {
 			std::shared_ptr<EngineCore::Render::Types::TEXTURE> tex = renderManager->LoadTexture(path.c_str());
 			if (tex) {
 				material.SetTextureBaseColor(std::move(tex));
+				markDirty();
 			}
 		}
 	}
@@ -96,7 +118,9 @@ static void DrawMeshRenderer(EngineCore::General::Component& component) {
 
 	ImGui::Text("Shader Properties (%s)", material.GetShaderName().c_str());
 	if (meta) {
-		GUIHelper::DrawMaterialProperties(material, meta);
+		if (GUIHelper::DrawMaterialProperties(material, meta)) {
+			markDirty();
+		}
 	}
 	if (!meta || (meta->properties.empty() && meta->textures.empty())) {
 		// b3 も space1 のテクスチャも宣言していないシェーダー（Unlit など）

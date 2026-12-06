@@ -178,13 +178,16 @@ void ChangeFullWindow()
 void EngineMenuBarCommand(WPARAM wParam) {
 	switch (LOWORD(wParam)) {
 	case ID_FILE_EXIT:
-		DestroyWindow(g_Window);
+		PostMessage(g_Window, WM_CLOSE, 0, 0);
 		break;
 	case ID_WINDOW_NEWWINDOW:
+	case ID_WINDOW_RESETLAYOUT:
 	case ID_FILE_NEWSCENE:
 	case ID_FILE_OPENSCENE:
 	case ID_FILE_SAVESCENE:
 	case ID_FILE_SAVESCENEAS:
+	case ID_FILE_PROJECTSETTINGS:
+	case ID_FILE_SWITCHPROJECT:
 		if (g_EditorApp) {
 			g_EditorApp->MenuBarCommand(wParam);
 		}
@@ -214,6 +217,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 		if (renderManager && renderManager->GetDevice() && wParam != SIZE_MINIMIZED) {
 			renderManager->Resize((unsigned int)LOWORD(lParam), (unsigned int)HIWORD(lParam));
 		}
+		return 0;
+	case WM_CLOSE:
+		if (g_EditorApp && g_EditorApp->HandleWindowCloseRequest()) {
+			return 0;
+		}
+		DestroyWindow(hWnd);
 		return 0;
 	case WM_DESTROY:
 		PostQuitMessage(0);

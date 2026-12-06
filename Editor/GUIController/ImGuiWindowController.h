@@ -32,6 +32,7 @@ namespace GUIController::Gui {
 			virtual void Finalize() = 0;
 
 			std::string GetName() { return m_WindowName; }
+			std::string GetWindowLabel() const { return m_WindowName + "###Window_" + std::to_string(m_WindowID); }
 			bool* GetIsActive() { return &m_IsActive; }
 		};
 }

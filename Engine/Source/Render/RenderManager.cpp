@@ -2,6 +2,7 @@
 #include "RenderManager.h"
 
 #include "D3DX12.h"
+#include "ShaderIncludeHandler.h"
 #include "Engine/Source/Utility/DDSTextureLoader12.h"
 #include "Engine/Source/Utility/Log.h"
 #include "Engine/Source/Utility/ResourcePath.h"
@@ -1462,22 +1463,19 @@ ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* ShaderFile
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineStateDesc{};
 
 	auto compileShader = [](const char* filename, const char* entrypoint, const char* target, ID3DBlob** blob) -> bool {
-		wchar_t wFileName[MAX_PATH];
-		size_t size;
-
 		// 製品では .hlsl を配布しないので、ShaderCompiler.exe が事前にコンパイルした .cso を読む
 		if (EngineCore::ResourcePath::GetLayout() == EngineCore::ResourcePath::Layout::Distribution) {
-			std::string csoPath = EngineCore::ResourcePath::CompiledShader(filename, entrypoint);
-			mbstowcs_s(&size, wFileName, csoPath.c_str(), _TRUNCATE);
-			if (FAILED(D3DReadFileToBlob(wFileName, blob))) {
+			const std::string csoPath = EngineCore::ResourcePath::CompiledShader(filename, entrypoint);
+			const std::filesystem::path fsCsoPath(reinterpret_cast<const char8_t*>(csoPath.c_str()));
+			if (FAILED(D3DReadFileToBlob(fsCsoPath.c_str(), blob))) {
 				Log::Write(Log::Level::Error, "Compiled shader not found: " + csoPath);
 				return false;
 			}
 			return true;
 		}
 
-		// 長すぎるパスは切り詰める。その場合はファイルが見つからない失敗として扱われる
-		mbstowcs_s(&size, wFileName, filename, _TRUNCATE);
+		const std::filesystem::path fsShaderPath(reinterpret_cast<const char8_t*>(filename));
+		ShaderIncludeHandler includeHandler(fsShaderPath.parent_path());
 
 		UINT compileFlags = 0;
 #if defined(_DEBUG)
@@ -1488,9 +1486,9 @@ ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* ShaderFile
 
 		ComPtr<ID3DBlob> errorBlob;
 		HRESULT hr = D3DCompileFromFile(
-			wFileName,
+			fsShaderPath.c_str(),
 			nullptr,
-			D3D_COMPILE_STANDARD_FILE_INCLUDE,
+			&includeHandler,
 			entrypoint,
 			target,
 			compileFlags,
@@ -2304,7 +2302,7 @@ bool RenderManager::HasShadowEntry(const std::string& shaderFile)
 			&& std::filesystem::exists(EngineCore::ResourcePath::CompiledShader(shaderFile, "pixShadow"), ec);
 	}
 
-	std::ifstream file(shaderFile);
+	std::ifstream file(std::filesystem::path(reinterpret_cast<const char8_t*>(shaderFile.c_str())));
 	if (!file) {
 		return false;
 	}
@@ -2377,6 +2375,15 @@ bool RenderManager::ReloadPipeline(const std::string& shaderFile, RenderPassType
 
 	m_PipelineCache[MakePipelineKey(shaderFile, passType, "vtx", "pix", cullMode)] = pipeline;
 	return true;
+}
+
+void RenderManager::ClearCustomPipelines()
+{
+	m_PipelineCache.clear();
+	m_ShaderMetadataMap.clear();
+	m_ShadowEntryCache.clear();
+	m_PendingReleasePSOs.ReleaseCompleted(UINT64_MAX);
+	m_LastBoundPSO = nullptr;
 }
 
 const ShaderMetadata* RenderManager::EnsureShaderMetadata(const std::string& shaderFile)
