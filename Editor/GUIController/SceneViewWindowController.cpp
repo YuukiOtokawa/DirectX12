@@ -3,9 +3,115 @@
 #include "ThirdParty/ImGui/Code/imgui.h"
 #include "Editor/Component/EditorCameraController.h"
 #include "Editor/EditorApp.h"
+#include "Editor/Utility/EditorAssetActions.h"
+#include "Editor/Utility/EditorDragDrop.h"
+#include "Engine/Source/Component/Camera/Camera.h"
+#include "Engine/Source/Component/Transform/Transform.h"
+#include "Engine/Source/GameObject/GameObject.h"
 #include "Engine/Source/Manager/ObjectManager.h"
 
+#include <DirectXMath.h>
+#include <cmath>
+#include <string>
+
 using namespace GUIController::Window;
+
+namespace {
+	bool IsFiniteVector3(const Vector3& v) {
+		return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+	}
+
+	Vector3 ComputeModelDropPosition(
+		const ImVec2& imageMin,
+		const ImVec2& imageSize,
+		const ImVec2& mousePos,
+		EngineCore::General::Camera* editorCamera) {
+		const Vector3 kOrigin{ 0.0f, 0.0f, 0.0f };
+		if (!editorCamera || imageSize.x <= 0.0f || imageSize.y <= 0.0f) {
+			return kOrigin;
+		}
+
+		const float ndcX = ((mousePos.x - imageMin.x) / imageSize.x) * 2.0f - 1.0f;
+		const float ndcY = 1.0f - ((mousePos.y - imageMin.y) / imageSize.y) * 2.0f;
+		if (!std::isfinite(ndcX) || !std::isfinite(ndcY)) {
+			return kOrigin;
+		}
+
+		const DirectX::XMMATRIX vp = DirectX::XMMatrixMultiply(
+			editorCamera->GetViewMatrix(),
+			editorCamera->GetProjectionMatrix());
+		DirectX::XMVECTOR det = DirectX::XMVectorZero();
+		const DirectX::XMMATRIX invVP = DirectX::XMMatrixInverse(&det, vp);
+		const float detScalar = DirectX::XMVectorGetX(det);
+		if (!std::isfinite(detScalar) || std::fabs(detScalar) < 1e-6f) {
+			return kOrigin;
+		}
+
+		const DirectX::XMVECTOR nearH = DirectX::XMVector4Transform(
+			DirectX::XMVectorSet(ndcX, ndcY, 0.0f, 1.0f),
+			invVP);
+		const DirectX::XMVECTOR farH = DirectX::XMVector4Transform(
+			DirectX::XMVectorSet(ndcX, ndcY, 1.0f, 1.0f),
+			invVP);
+
+		const float nearWComp = DirectX::XMVectorGetW(nearH);
+		const float farWComp = DirectX::XMVectorGetW(farH);
+		if (!std::isfinite(nearWComp) || std::fabs(nearWComp) < 1e-6f ||
+			!std::isfinite(farWComp) || std::fabs(farWComp) < 1e-6f) {
+			return kOrigin;
+		}
+
+		const DirectX::XMVECTOR nearW = DirectX::XMVectorScale(nearH, 1.0f / nearWComp);
+		const DirectX::XMVECTOR farW = DirectX::XMVectorScale(farH, 1.0f / farWComp);
+
+		DirectX::XMFLOAT3 nearPosF{};
+		DirectX::XMFLOAT3 farPosF{};
+		DirectX::XMStoreFloat3(&nearPosF, nearW);
+		DirectX::XMStoreFloat3(&farPosF, farW);
+		const Vector3 nearPos{ nearPosF.x, nearPosF.y, nearPosF.z };
+		const Vector3 farPos{ farPosF.x, farPosF.y, farPosF.z };
+		if (!IsFiniteVector3(nearPos) || !IsFiniteVector3(farPos)) {
+			return kOrigin;
+		}
+
+		Vector3 rayOrigin = nearPos;
+		if (auto* owner = editorCamera->GetOwner()) {
+			if (auto* cameraTransform = owner->GetComponent<EngineCore::General::Transform>()) {
+				const Vector3 camPos = cameraTransform->GetPosition();
+				if (IsFiniteVector3(camPos)) {
+					rayOrigin = camPos;
+				}
+			}
+		}
+
+		const DirectX::XMVECTOR rayDelta = DirectX::XMVectorSubtract(farW, nearW);
+		const float rayDeltaLenSq = DirectX::XMVectorGetX(DirectX::XMVector3LengthSq(rayDelta));
+		if (!std::isfinite(rayDeltaLenSq) || rayDeltaLenSq < 1e-12f) {
+			return kOrigin;
+		}
+
+		const DirectX::XMVECTOR rayDirVec = DirectX::XMVector3Normalize(rayDelta);
+		DirectX::XMFLOAT3 rayDirF{};
+		DirectX::XMStoreFloat3(&rayDirF, rayDirVec);
+		const Vector3 rayDir{ rayDirF.x, rayDirF.y, rayDirF.z };
+		if (!IsFiniteVector3(rayDir)) {
+			return kOrigin;
+		}
+
+		constexpr float kDefaultDistance = 10.0f;
+		constexpr float kMaxGroundDistance = 100.0f;
+		float distance = kDefaultDistance;
+		if (std::fabs(rayDir.y) > 1e-4f) {
+			const float t = -rayOrigin.y / rayDir.y;
+			if (std::isfinite(t) && t > 0.0f && t <= kMaxGroundDistance) {
+				distance = t;
+			}
+		}
+
+		const Vector3 spawnPos = rayOrigin + rayDir * distance;
+		return IsFiniteVector3(spawnPos) ? spawnPos : kOrigin;
+	}
+}
 
 void SceneViewWindowController::Draw() {
 	auto renderManager = EngineCore::Render::RenderManager::GetInstance();
@@ -108,6 +214,22 @@ void SceneViewWindowController::Draw() {
 		const bool isImageHovered = ImGui::IsItemHovered();
 		const bool isCameraControlling = EngineCore::General::EditorCameraController::IsControlling();
 
+		auto* editorApp = Editor::EditorApp::GetInstance();
+		auto* objectManager = EngineCore::Manager::ObjectManager::GetInstance();
+		EngineCore::General::Camera* editorCamera = editorApp ? editorApp->FindEditorCamera() : nullptr;
+
+		if (!isCameraControlling) {
+			std::string droppedModelPath;
+			if (Editor::DragDrop::AcceptAssetDrop(Editor::DragDrop::AssetKind::Model, droppedModelPath)) {
+				const Vector3 spawnPos = ComputeModelDropPosition(
+					imageMin,
+					imageSize,
+					ImGui::GetMousePos(),
+					editorCamera);
+				Editor::AssetActions::SpawnModelGameObject(droppedModelPath, spawnPos);
+			}
+		}
+
 		if (isImageHovered &&
 			(ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
 			ImGui::SetWindowFocus();
@@ -120,9 +242,6 @@ void SceneViewWindowController::Draw() {
 			!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 		m_GizmoController.HandleShortcuts(canAcceptShortcut);
 
-		auto* editorApp = Editor::EditorApp::GetInstance();
-		auto* objectManager = EngineCore::Manager::ObjectManager::GetInstance();
-		EngineCore::General::Camera* editorCamera = editorApp ? editorApp->FindEditorCamera() : nullptr;
 		const std::optional<std::uint64_t> editorCameraID =
 			editorApp ? editorApp->GetEditorCameraID() : std::nullopt;
 		EngineCore::General::GameObject* selectedObject =

@@ -8,8 +8,10 @@
 #include <fstream>
 #include <string_view>
 
+#include "Editor/Utility/EditorDragDrop.h"
 #include "Editor/Utility/FileOperations.h"
 #include "Engine/Source/Scene/SceneManager.h"
+#include "Engine/Source/Utility/Log.h"
 #include "Engine/Source/Utility/ResourcePath.h"
 
 namespace GUIController::Window {
@@ -48,6 +50,70 @@ namespace GUIController::Window {
 
         bool PathsEqualCaseInsensitive(const std::filesystem::path& a, const std::filesystem::path& b) {
             return NormalizeLowerPath(a) == NormalizeLowerPath(b);
+        }
+
+        std::filesystem::path StripTrailingSeparator(std::filesystem::path p) {
+            p = p.lexically_normal();
+            while (!p.empty() && p.filename().empty()) {
+                const std::filesystem::path parent = p.parent_path();
+                if (parent == p) {
+                    break;
+                }
+                p = parent;
+            }
+            return p;
+        }
+
+        std::string NormalizeAbsoluteForPrefix(const std::filesystem::path& p) {
+            if (p.empty()) {
+                return {};
+            }
+            std::error_code ec;
+            std::filesystem::path absPath = std::filesystem::absolute(p, ec);
+            if (ec || absPath.empty()) {
+                absPath = p;
+            }
+            std::string s = PathToUtf8(absPath.lexically_normal());
+            while (s.size() > 1 && s.back() == '/') {
+                if (s.size() == 3 && s[1] == ':') {
+                    break;
+                }
+                s.pop_back();
+            }
+            return s;
+        }
+
+        bool RebaseMovedPath(const std::filesystem::path& currentPath,
+                             const std::filesystem::path& oldPath,
+                             const std::filesystem::path& newPath,
+                             std::filesystem::path& outUpdatedPath) {
+            if (currentPath.empty() || oldPath.empty() || newPath.empty()) {
+                return false;
+            }
+
+            const std::string curNorm = NormalizeAbsoluteForPrefix(currentPath);
+            const std::string oldNorm = NormalizeAbsoluteForPrefix(oldPath);
+            const std::string curLower = ToLowerAscii(curNorm);
+            const std::string oldLower = ToLowerAscii(oldNorm);
+
+            if (curLower == oldLower) {
+                outUpdatedPath = newPath;
+                return true;
+            }
+
+            if (curLower.size() > oldLower.size() &&
+                curLower.compare(0, oldLower.size(), oldLower) == 0) {
+                if (oldLower.back() == '/') {
+                    outUpdatedPath = newPath / PathFromUtf8(curNorm.substr(oldLower.size()));
+                    return true;
+                }
+                if (curLower[oldLower.size()] == '/') {
+                    outUpdatedPath = newPath / PathFromUtf8(curNorm.substr(oldLower.size() + 1));
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         std::string DetectPreservedExtension(const std::string& fileName) {
@@ -201,6 +267,7 @@ namespace GUIController::Window {
             SetSelectedItem({});
             m_ModalTargetPath.clear();
             m_CreateTargetFolder.clear();
+            m_PendingMove = PendingMoveRequest{};
             return;
         }
 
@@ -226,6 +293,7 @@ namespace GUIController::Window {
         if (projectChanged) {
             m_ModalTargetPath.clear();
             m_CreateTargetFolder.clear();
+            m_PendingMove = PendingMoveRequest{};
         }
 
         RescanCurrentFolder();
@@ -275,6 +343,7 @@ namespace GUIController::Window {
             m_RootNode = FolderNode{};
             m_CurrentItems.clear();
             m_SelectedFolder.clear();
+            m_PendingMove = PendingMoveRequest{};
             ImGui::TextDisabled("No project open.");
             return;
         }
@@ -293,11 +362,12 @@ namespace GUIController::Window {
         DrawToolbar();
         ImGui::Separator();
 
+        const bool isPlaying = IsPlaying();
         const float availWidth = ImGui::GetContentRegionAvail().x;
         const float leftWidth = (std::max)(140.0f, (std::min)(240.0f, availWidth * 0.3f));
 
         if (ImGui::BeginChild("##ProjectTreePane", ImVec2(leftWidth, 0.0f), true)) {
-            DrawFolderTree(m_RootNode);
+            DrawFolderTree(m_RootNode, isPlaying);
         }
         ImGui::EndChild();
 
@@ -308,8 +378,14 @@ namespace GUIController::Window {
         }
         ImGui::EndChild();
 
+        if (m_PendingMove.pending) {
+            const PendingMoveRequest req = std::move(m_PendingMove);
+            m_PendingMove = PendingMoveRequest{};
+            TryMoveAsset(req.srcPath, req.dstDir, req.srcIsDir);
+        }
+
         // F2 で選択アイテムをリネーム
-        if (isFocused && !m_SelectedItemPath.empty() && !IsPlaying() && ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
+        if (isFocused && !m_SelectedItemPath.empty() && !isPlaying && ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
             std::error_code ec;
             if (std::filesystem::exists(m_SelectedItemPath, ec) && !ec) {
                 OpenRenameModal(m_SelectedItemPath);
@@ -358,10 +434,13 @@ namespace GUIController::Window {
             return;
         }
 
+        const bool isPlaying = IsPlaying();
+
         if (ImGui::SmallButton("Assets")) {
             SetSelectedFolder(assetsRoot);
             RescanCurrentFolder();
         }
+        HandleMoveDropTarget(assetsRoot, isPlaying);
 
         std::error_code ec;
         const std::filesystem::path rel = std::filesystem::relative(m_SelectedFolder, assetsRoot, ec);
@@ -385,14 +464,17 @@ namespace GUIController::Window {
                 SetSelectedFolder(accum);
                 RescanCurrentFolder();
             }
+            HandleMoveDropTarget(accum, isPlaying);
             ImGui::PopID();
         }
     }
 
-    void ProjectWindowController::DrawFolderTree(const FolderNode& node) {
+    void ProjectWindowController::DrawFolderTree(const FolderNode& node, bool isPlaying) {
         if (node.fullPath.empty()) {
             return;
         }
+
+        const bool isAssetsRoot = (node.lowerNormalizedPath == m_CachedAssetsRootLower);
 
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
         if (node.subFolders.empty()) {
@@ -401,7 +483,7 @@ namespace GUIController::Window {
         if (node.lowerNormalizedPath == m_SelectedFolderLower) {
             flags |= ImGuiTreeNodeFlags_Selected;
         }
-        if (node.lowerNormalizedPath == m_CachedAssetsRootLower) {
+        if (isAssetsRoot) {
             flags |= ImGuiTreeNodeFlags_DefaultOpen;
         }
 
@@ -411,9 +493,13 @@ namespace GUIController::Window {
             SetSelectedFolder(node.fullPath);
             RescanCurrentFolder();
         }
+        if (!isAssetsRoot) {
+            Editor::DragDrop::BeginAssetDragSource(node.fullPath, true);
+        }
+        HandleMoveDropTarget(node.fullPath, isPlaying);
         if (opened) {
             for (const auto& child : node.subFolders) {
-                DrawFolderTree(child);
+                DrawFolderTree(child, isPlaying);
             }
             ImGui::TreePop();
         }
@@ -452,6 +538,10 @@ namespace GUIController::Window {
                     }
                 }
             }
+            Editor::DragDrop::BeginAssetDragSource(item.fullPath, item.isDirectory);
+            if (item.isDirectory) {
+                HandleMoveDropTarget(item.fullPath, isPlaying);
+            }
 
             const bool rescanTriggered = DrawItemContextMenu(item, isPlaying);
             ImGui::PopID();
@@ -461,6 +551,136 @@ namespace GUIController::Window {
         }
 
         DrawEmptyContextMenu();
+    }
+
+    void ProjectWindowController::HandleMoveDropTarget(const std::filesystem::path& dstDir, bool isPlaying) {
+        if (isPlaying) {
+            if (ImGui::BeginDragDropTarget()) {
+                const ImGuiPayload* peek = ImGui::GetDragDropPayload();
+                if (peek && peek->IsDataType(Editor::DragDrop::kPayloadAssetPath)) {
+                    Editor::DragDrop::ShowRejectionTooltip("Cannot move assets while playing.");
+                }
+                ImGui::EndDragDropTarget();
+            }
+            return;
+        }
+
+        std::string srcUtf8;
+        bool srcIsDir = false;
+        if (Editor::DragDrop::AcceptAnyAssetDrop(srcUtf8, srcIsDir)) {
+            m_PendingMove.srcPath = PathFromUtf8(srcUtf8);
+            m_PendingMove.dstDir = dstDir;
+            m_PendingMove.srcIsDir = srcIsDir;
+            m_PendingMove.pending = true;
+        }
+    }
+
+    void ProjectWindowController::UpdateOpenScenePathAfterMove(
+        const std::filesystem::path& oldPath,
+        const std::filesystem::path& newPath) {
+        auto* sceneMgr = EngineCore::Scene::SceneManager::GetInstance();
+        if (!sceneMgr) {
+            return;
+        }
+
+        const std::string openSceneStr = sceneMgr->GetCurrentScenePath();
+        if (openSceneStr.empty()) {
+            return;
+        }
+
+        const std::filesystem::path openScenePath = PathFromUtf8(openSceneStr);
+        std::filesystem::path updatedScenePath;
+        if (RebaseMovedPath(openScenePath, oldPath, newPath, updatedScenePath)) {
+            sceneMgr->SetCurrentScenePath(PathToUtf8(updatedScenePath));
+            if (m_Callbacks.onActiveSceneChanged) {
+                m_Callbacks.onActiveSceneChanged();
+            }
+        }
+    }
+
+    bool ProjectWindowController::TryMoveAsset(
+        const std::filesystem::path& srcPath,
+        const std::filesystem::path& dstDir,
+        bool srcIsDir) {
+        if (IsPlaying()) {
+            return false;
+        }
+
+        const std::filesystem::path assetsRoot = StripTrailingSeparator(GetAssetsRoot());
+        const std::filesystem::path src = StripTrailingSeparator(srcPath);
+        const std::filesystem::path dst = StripTrailingSeparator(dstDir);
+        if (assetsRoot.empty() || src.empty() || dst.empty() || src.filename().empty()) {
+            return false;
+        }
+
+        const bool srcInAssets = IsPathUnderDirectory(src, assetsRoot);
+        const bool dstInAssets = PathsEqualCaseInsensitive(dst, assetsRoot) || IsPathUnderDirectory(dst, assetsRoot);
+        if (!srcInAssets || !dstInAssets) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+                                   "Move source and destination must stay inside Assets directory.");
+            return false;
+        }
+
+        std::error_code ec;
+        if (!std::filesystem::exists(src, ec) || ec) {
+            return false;
+        }
+        if (!std::filesystem::is_directory(dst, ec) || ec) {
+            return false;
+        }
+
+        if (PathsEqualCaseInsensitive(src.parent_path(), dst)) {
+            return false;
+        }
+
+        const bool isDirectory = srcIsDir || (std::filesystem::is_directory(src, ec) && !ec);
+        if (isDirectory && (PathsEqualCaseInsensitive(src, dst) || IsPathUnderDirectory(dst, src))) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+                                   "Cannot move folder into itself or its subfolder: " + PathToUtf8(src));
+            return false;
+        }
+
+        const std::filesystem::path dstPath = dst / src.filename();
+        if (!IsPathUnderDirectory(dstPath, assetsRoot)) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+                                   "Move destination must stay inside Assets directory.");
+            return false;
+        }
+
+        ec.clear();
+        if (std::filesystem::exists(dstPath, ec)) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+                                   "Cannot move asset because an item with the same name already exists: " +
+                                       PathToUtf8(dstPath));
+            return false;
+        }
+        if (ec) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+                                   "Failed to check destination path '" + PathToUtf8(dstPath) + "': " + ec.message());
+            return false;
+        }
+
+        std::filesystem::rename(src, dstPath, ec);
+        if (ec) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+                                   "Failed to move asset '" + PathToUtf8(src) + "' to '" + PathToUtf8(dstPath) +
+                                       "': " + ec.message());
+            return false;
+        }
+
+        UpdateOpenScenePathAfterMove(src, dstPath);
+
+        std::filesystem::path updatedFolder;
+        if (RebaseMovedPath(m_SelectedFolder, src, dstPath, updatedFolder)) {
+            SetSelectedFolder(updatedFolder);
+        }
+        std::filesystem::path updatedItem;
+        if (RebaseMovedPath(m_SelectedItemPath, src, dstPath, updatedItem)) {
+            SetSelectedItem(updatedItem);
+        }
+
+        Refresh();
+        return true;
     }
 
     bool ProjectWindowController::DrawItemContextMenu(const AssetItem& item, bool isPlaying) {
@@ -761,35 +981,13 @@ namespace GUIController::Window {
 
             ImGui::BeginDisabled(!isValid);
             if (ImGui::Button("Rename", ImVec2(100.0f, 0.0f))) {
-                auto* sceneMgr = EngineCore::Scene::SceneManager::GetInstance();
-                const std::string openSceneStr = sceneMgr ? sceneMgr->GetCurrentScenePath() : "";
-                const std::filesystem::path openScenePath = openSceneStr.empty() ? std::filesystem::path{} : PathFromUtf8(openSceneStr);
-                const bool wasOpenScene = !openScenePath.empty() && PathsEqualCaseInsensitive(openScenePath, m_ModalTargetPath);
-                const bool wasParentOfOpenScene = !openScenePath.empty() && !wasOpenScene && IsPathUnderDirectory(openScenePath, m_ModalTargetPath);
-                std::filesystem::path relOpenScene;
-                if (wasParentOfOpenScene) {
-                    std::error_code ec;
-                    relOpenScene = std::filesystem::relative(openScenePath, m_ModalTargetPath, ec);
-                }
-
                 std::error_code ec;
                 std::filesystem::rename(m_ModalTargetPath, newPath, ec);
                 if (!ec) {
-                    if (sceneMgr) {
-                        if (wasOpenScene) {
-                            sceneMgr->SetCurrentScenePath(PathToUtf8(newPath));
-                            if (m_Callbacks.onActiveSceneChanged) {
-                                m_Callbacks.onActiveSceneChanged();
-                            }
-                        } else if (wasParentOfOpenScene && !relOpenScene.empty()) {
-                            sceneMgr->SetCurrentScenePath(PathToUtf8(newPath / relOpenScene));
-                            if (m_Callbacks.onActiveSceneChanged) {
-                                m_Callbacks.onActiveSceneChanged();
-                            }
-                        }
-                    }
-                    if (PathsEqualCaseInsensitive(m_SelectedFolder, m_ModalTargetPath)) {
-                        SetSelectedFolder(newPath);
+                    UpdateOpenScenePathAfterMove(m_ModalTargetPath, newPath);
+                    std::filesystem::path updatedFolder;
+                    if (RebaseMovedPath(m_SelectedFolder, m_ModalTargetPath, newPath, updatedFolder)) {
+                        SetSelectedFolder(updatedFolder);
                     }
                     SetSelectedItem(newPath);
                     Refresh();

@@ -92,6 +92,12 @@
     <ClCompile Include="Utility\FileOperations.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
+    <ClCompile Include="Utility\EditorDragDrop.cpp">
+      <Filter>ソース ファイル</Filter>
+    </ClCompile>
+    <ClCompile Include="Utility\EditorAssetActions.cpp">
+      <Filter>ソース ファイル</Filter>
+    </ClCompile>
     <ClCompile Include="Project\ProjectManager.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
@@ -157,6 +163,9 @@
     <ClInclude Include="Inspector\MaterialPropertyInspector.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
+    <ClInclude Include="Inspector\AssetDropField.h">
+      <Filter>ヘッダー ファイル</Filter>
+    </ClInclude>
     <ClInclude Include="GUIController\SystemInfoWindowController.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
@@ -167,6 +176,12 @@
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
     <ClInclude Include="Utility\FileOperations.h">
+      <Filter>ヘッダー ファイル</Filter>
+    </ClInclude>
+    <ClInclude Include="Utility\EditorDragDrop.h">
+      <Filter>ヘッダー ファイル</Filter>
+    </ClInclude>
+    <ClInclude Include="Utility\EditorAssetActions.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
     <ClInclude Include="Project\ProjectManager.h">

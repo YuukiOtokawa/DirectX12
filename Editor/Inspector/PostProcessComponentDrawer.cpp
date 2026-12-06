@@ -5,12 +5,14 @@
 #include "Engine/Source/Render/RenderManager.h"
 #include "Engine/Source/Scene/SceneManager.h"
 #include "Engine/Source/Utility/ResourcePath.h"
+#include "Editor/Utility/EditorDragDrop.h"
 #include "Editor/Utility/FileOperations.h"
 #include "Editor/Utility/FilePicker.h"
 #include "MaterialPropertyInspector.h"
 
 #include <cstring>
 #include <filesystem>
+#include <string>
 
 namespace {
 	// 「Add New Pass」欄の入力途中の文字列。UI の状態なのでコンポーネントではなく Drawer が持つ
@@ -63,10 +65,28 @@ static void DrawPostProcessComponent(EngineCore::General::Component& component) 
 		}
 	}
 
+	auto applySelectedShader = [](const std::string& selectedPath) {
+		const std::string relStr = EngineCore::ResourcePath::ToRelativeShaderPath(selectedPath);
+		const std::string stemName = Editor::FileOperations::PathToUtf8(
+			Editor::FileOperations::PathFromUtf8(selectedPath).stem());
+
+		strncpy_s(s_NewShaderPath, sizeof(s_NewShaderPath), relStr.c_str(), _TRUNCATE);
+		strncpy_s(s_NewName, sizeof(s_NewName), stemName.c_str(), _TRUNCATE);
+	};
+
 	ImGui::Separator();
 	ImGui::Text("Add New Pass:");
 	ImGui::InputText("Pass Name", s_NewName, sizeof(s_NewName));
 	ImGui::InputText("Shader Path", s_NewShaderPath, sizeof(s_NewShaderPath));
+	{
+		std::string droppedShaderPath;
+		if (Editor::DragDrop::AcceptAssetDrop(
+				Editor::DragDrop::AssetKind::Shader,
+				droppedShaderPath,
+				{ Editor::DragDrop::AssetKind::LuaScript })) {
+			applySelectedShader(droppedShaderPath);
+		}
+	}
 	ImGui::SameLine();
 	if (ImGui::Button("Browse...")) {
 		COMDLG_FILTERSPEC shaderFilter = { L"HLSL Shader Files (*.hlsl)", L"*.hlsl" };
@@ -76,12 +96,7 @@ static void DrawPostProcessComponent(EngineCore::General::Component& component) 
 		}
 		std::string selectedPath = OpenFileDialog(&shaderFilter, 1, initialDir.empty() ? nullptr : initialDir.c_str());
 		if (!selectedPath.empty()) {
-			const std::string relStr = EngineCore::ResourcePath::ToRelativeShaderPath(selectedPath);
-			const std::string stemName = Editor::FileOperations::PathToUtf8(
-				Editor::FileOperations::PathFromUtf8(selectedPath).stem());
-
-			strcpy_s(s_NewShaderPath, sizeof(s_NewShaderPath), relStr.c_str());
-			strcpy_s(s_NewName, sizeof(s_NewName), stemName.c_str());
+			applySelectedShader(selectedPath);
 		}
 	}
 

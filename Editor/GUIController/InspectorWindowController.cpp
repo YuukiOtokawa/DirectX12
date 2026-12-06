@@ -11,6 +11,10 @@ using namespace EngineCore::General;
 
 #include "ObjectNameEditor.h"
 #include "Editor/Inspector/InspectorRegistry.h"
+#include "Editor/Utility/EditorAssetActions.h"
+#include "Editor/Utility/EditorDragDrop.h"
+
+#include <string>
 
 void GUIController::Window::InspectorWindowController::Draw() {
 	auto selectedObject = ObjectManager::GetInstance()->GetSelectedObject();
@@ -67,5 +71,15 @@ void GUIController::Window::InspectorWindowController::Draw() {
 		}
 
 		ImGui::EndPopup();
+	}
+
+	// Whole-window drop target for attaching Lua scripts
+	std::string droppedPath;
+	Editor::DragDrop::AssetKind matchedKind = Editor::DragDrop::AssetKind::Unknown;
+	if (Editor::DragDrop::AcceptWindowAssetDropAny(
+			{ Editor::DragDrop::AssetKind::LuaScript },
+			droppedPath,
+			matchedKind)) {
+		Editor::AssetActions::AttachLuaScriptToObject(*selectedObject, droppedPath);
 	}
 }

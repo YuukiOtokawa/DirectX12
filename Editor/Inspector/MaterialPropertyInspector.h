@@ -7,8 +7,12 @@
 #include "ShaderMetadata.h"
 #include "RenderManager.h"
 #include "Engine/Source/Utility/ResourcePath.h"
+#include "Editor/Inspector/AssetDropField.h"
+#include "Editor/Utility/EditorDragDrop.h"
 #include "Editor/Utility/FileOperations.h"
 #include "Editor/Utility/FilePicker.h"
+
+#include <string>
 
 namespace GUIHelper {
 
@@ -89,30 +93,63 @@ namespace GUIHelper {
 
             ImGui::PushID(tex.name.c_str());
 
+            ImGui::Text("%s", tlabel);
+
             const EngineCore::Render::Types::TEXTURE* cur = mat.GetTexture(tex.name);
+            std::string droppedPath;
+            bool dropped = false;
             if (cur && rm) {
                 auto handle = rm->GetShaderResourceViewHandle(cur->SRVIndex);
                 ImGui::Image((void*)handle.ptr, ImVec2(48.0f, 48.0f));
+                if (Editor::DragDrop::AcceptAssetDrop(
+                        Editor::DragDrop::AssetKind::Texture,
+                        droppedPath,
+                        { Editor::DragDrop::AssetKind::LuaScript })) {
+                    dropped = true;
+                }
                 ImGui::SameLine();
             }
 
-            if (ImGui::Button("Select")) {
+            const std::string currentPath = cur ? cur->FilePath : std::string{};
+            bool selectClicked = false;
+            bool clearClicked = false;
+            std::string slotDroppedPath;
+            if (EditorUI::DrawAssetSlot(
+                    "TextureSlot",
+                    currentPath,
+                    "(None)",
+                    Editor::DragDrop::AssetKind::Texture,
+                    slotDroppedPath,
+                    "Select",
+                    &selectClicked,
+                    &clearClicked,
+                    { Editor::DragDrop::AssetKind::LuaScript })) {
+                droppedPath = slotDroppedPath;
+                dropped = true;
+            }
+
+            std::string pathToLoad;
+            if (dropped) {
+                pathToLoad = droppedPath;
+            } else if (selectClicked) {
                 COMDLG_FILTERSPEC texFilter[] = { { L"Texture Files", L"*.dds;*.png;*.jpg;*.jpeg;*.bmp;*.tga" } };
                 std::wstring initialDir;
                 if (EngineCore::ResourcePath::HasProjectRoot()) {
                     initialDir = Editor::FileOperations::Utf8ToWide(EngineCore::ResourcePath::ProjectAssetsDir());
                 }
-                std::string path = OpenFileDialog(texFilter, _countof(texFilter), initialDir.empty() ? nullptr : initialDir.c_str());
-                if (!path.empty() && rm) {
-                    std::shared_ptr<EngineCore::Render::Types::TEXTURE> t = rm->LoadTexture(path.c_str());
-                    if (t) {
-                        mat.SetTexture(tex.name, std::move(t));
-                        changed = true;
-                    }
-                }
+                pathToLoad = OpenFileDialog(texFilter, _countof(texFilter), initialDir.empty() ? nullptr : initialDir.c_str());
             }
-            ImGui::SameLine();
-            ImGui::Text("%s", tlabel);
+
+            if (!pathToLoad.empty() && rm) {
+                std::shared_ptr<EngineCore::Render::Types::TEXTURE> t = rm->LoadTexture(pathToLoad.c_str());
+                if (t) {
+                    mat.SetTexture(tex.name, std::move(t));
+                    changed = true;
+                }
+            } else if (clearClicked) {
+                mat.SetTexture(tex.name, nullptr);
+                changed = true;
+            }
 
             ImGui::PopID();
         }

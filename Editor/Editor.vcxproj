@@ -88,6 +88,8 @@
     <ClCompile Include="GUIController\FrameProfilerWindowController.cpp" />
     <ClCompile Include="Utility\SystemMonitor.cpp" />
     <ClCompile Include="Utility\FileOperations.cpp" />
+    <ClCompile Include="Utility\EditorDragDrop.cpp" />
+    <ClCompile Include="Utility\EditorAssetActions.cpp" />
     <ClCompile Include="Project\ProjectManager.cpp" />
     <ClCompile Include="GUIController\ProjectHubView.cpp" />
     <ClCompile Include="GUIController\ProjectWindowController.cpp" />
@@ -111,10 +113,13 @@
     <ClInclude Include="Inspector\InspectorRegistry.h" />
     <ClInclude Include="GUIController\WindowManager.h" />
     <ClInclude Include="Inspector\MaterialPropertyInspector.h" />
+    <ClInclude Include="Inspector\AssetDropField.h" />
     <ClInclude Include="GUIController\SystemInfoWindowController.h" />
     <ClInclude Include="GUIController\FrameProfilerWindowController.h" />
     <ClInclude Include="Utility\SystemMonitor.h" />
     <ClInclude Include="Utility\FileOperations.h" />
+    <ClInclude Include="Utility\EditorDragDrop.h" />
+    <ClInclude Include="Utility\EditorAssetActions.h" />
     <ClInclude Include="Project\ProjectManager.h" />
     <ClInclude Include="GUIController\ProjectHubView.h" />
     <ClInclude Include="GUIController\ProjectWindowController.h" />

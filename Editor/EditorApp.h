@@ -107,7 +107,6 @@ namespace Editor {
 		void QueueTransitionAction(const PendingAction& action);
 		void RequestOpenProject(const std::filesystem::path& projectRoot);
 		void RequestCloseToHub();
-		void RequestOpenScene(const std::string& scenePath);
 		void RequestNewScene();
 
 		void ExecutePendingAction();
@@ -159,6 +158,7 @@ namespace Editor {
 		bool HandleWindowCloseRequest();
 
 		void MenuBarCommand(WPARAM wParam);
+		void RequestOpenScene(const std::string& scenePath);
 	};
 
 }

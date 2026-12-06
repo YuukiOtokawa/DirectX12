@@ -53,14 +53,24 @@ namespace GUIController::Window {
             bool isDirectory = false;
         };
 
+        struct PendingMoveRequest {
+            std::filesystem::path srcPath;
+            std::filesystem::path dstDir;
+            bool srcIsDir = false;
+            bool pending = false;
+        };
+
         void RescanTree();
         void RescanCurrentFolder();
         void BuildFolderTreeRecursive(const std::filesystem::path& dir, FolderNode& outNode, int depth = 0);
 
         void DrawToolbar();
         void DrawBreadcrumbs();
-        void DrawFolderTree(const FolderNode& node);
+        void DrawFolderTree(const FolderNode& node, bool isPlaying);
         void DrawAssetList();
+        void HandleMoveDropTarget(const std::filesystem::path& dstDir, bool isPlaying);
+        bool TryMoveAsset(const std::filesystem::path& srcPath, const std::filesystem::path& dstDir, bool srcIsDir);
+        void UpdateOpenScenePathAfterMove(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);
         bool DrawItemContextMenu(const AssetItem& item, bool isPlaying);
         void DrawEmptyContextMenu();
         void DrawModals();
@@ -100,6 +110,7 @@ namespace GUIController::Window {
         char m_ModalInputBuf[256] = {};
         std::filesystem::path m_ModalTargetPath;
         std::string m_ModalError;
+        PendingMoveRequest m_PendingMove;
     };
 
 } // namespace GUIController::Window

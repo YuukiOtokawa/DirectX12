@@ -12,6 +12,7 @@
 #include "Engine/Source/Manager/ObjectManager.h"
 #include "Engine/Source/GameObject/GameObject.h"
 #include "Engine/Source/Scene/SceneManager.h"
+#include "Editor/Utility/EditorDragDrop.h"
 
 // Lua のスクリプト（ScriptComponent）の Inspector。全クラス共通（仕様書「スクリプト機能」Phase 3）
 // Class:Property で宣言したプロパティを、宣言順に型に合った部品で表示・編集する
@@ -117,6 +118,14 @@ namespace {
 					ImGui::PopID();
 				}
 				ImGui::EndCombo();
+			}
+			std::uint64_t droppedId = 0;
+			if (Editor::DragDrop::AcceptGameObjectDrop(droppedId, { Editor::DragDrop::AssetKind::LuaScript })) {
+				if (auto* objMgr = EngineCore::Manager::ObjectManager::GetInstance();
+					objMgr && objMgr->FindObject(droppedId) != nullptr) {
+					value = GameObjectValue{ droppedId };
+					changed = true;
+				}
 			}
 			return changed;
 		}

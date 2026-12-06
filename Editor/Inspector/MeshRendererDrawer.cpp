@@ -5,21 +5,15 @@
 #include "Engine/Source/Render/RenderManager.h"
 #include "Engine/Source/Scene/SceneManager.h"
 #include "Engine/Source/Utility/ResourcePath.h"
+#include "Editor/Inspector/AssetDropField.h"
+#include "Editor/Utility/EditorAssetActions.h"
+#include "Editor/Utility/EditorDragDrop.h"
 #include "Editor/Utility/FileOperations.h"
 #include "Editor/Utility/FilePicker.h"
 #include "MaterialPropertyInspector.h"
 
+#include <string>
 #include <vector>
-
-// 設定中のシェーダーをコンパイルし直す。失敗したときはログに出て、前の PSO と値のまま描き続ける
-static void RecompileShader(EngineCore::Render::Material& material, EngineCore::Render::RenderManager& renderManager) {
-	const std::string& shaderFile = material.GetShaderFilePath();
-	if (!renderManager.ReloadPipeline(shaderFile, material.GetRenderPassType(), material.GetCullMode())) {
-		return;
-	}
-	// 新しいメタデータで構成し直す。名前と型が同じ値は SetShader が引き継ぐ（cbuffer の並びが変わっていてもよい）
-	material.SetShaderFile(shaderFile);
-}
 
 static void DrawMeshRenderer(EngineCore::General::Component& component) {
 	auto& meshRenderer = static_cast<EngineCore::General::MeshRenderer&>(component);
@@ -63,49 +57,103 @@ static void DrawMeshRenderer(EngineCore::General::Component& component) {
 
 	// --- Shader Picker ---
 	ImGui::Text("Shader (HLSL)");
-	ImGui::SameLine();
-	if (ImGui::Button("Select Shader")) {
+	const std::string currentShader = !material.GetShaderFilePath().empty()
+		? material.GetShaderFilePath()
+		: material.GetShaderName();
+	std::string droppedShaderPath;
+	bool selectShaderClicked = false;
+	const bool shaderDropped = EditorUI::DrawAssetSlot(
+		"MeshRendererShader",
+		currentShader,
+		"(None)",
+		Editor::DragDrop::AssetKind::Shader,
+		droppedShaderPath,
+		"Select Shader",
+		&selectShaderClicked,
+		nullptr,
+		{ Editor::DragDrop::AssetKind::LuaScript });
+
+	std::string shaderToApply;
+	if (shaderDropped) {
+		shaderToApply = droppedShaderPath;
+	} else if (selectShaderClicked) {
 		COMDLG_FILTERSPEC shaderFilter[] = { { L"HLSL Files (*.hlsl)", L"*.hlsl" }, { L"All Files", L"*.*" } };
 		std::wstring initialDir;
 		if (EngineCore::ResourcePath::HasProjectRoot()) {
 			initialDir = Editor::FileOperations::Utf8ToWide(EngineCore::ResourcePath::ProjectShadersDir());
 		}
-		std::string path = OpenFileDialog(shaderFilter, _countof(shaderFilter), initialDir.empty() ? nullptr : initialDir.c_str());
-		// 同じファイルを選び直したときも再コンパイルされる（ホットリロード）
-		if (!path.empty() && renderManager &&
-			renderManager->ReloadPipeline(path, material.GetRenderPassType(), material.GetCullMode())) {
-			material.SetShaderFile(path);
+		shaderToApply = OpenFileDialog(shaderFilter, _countof(shaderFilter), initialDir.empty() ? nullptr : initialDir.c_str());
+	}
+	// 同じファイルを選び直したときも再コンパイルされる（ホットリロード）
+	if (!shaderToApply.empty() && Editor::AssetActions::ApplyShaderToMaterial(material, shaderToApply)) {
+		markDirty();
+	}
+
+	ImGui::BeginDisabled(renderManager == nullptr);
+	if (ImGui::Button("Recompile")) {
+		const std::string shaderFile = material.GetShaderFilePath();
+		if (Editor::AssetActions::ApplyShaderToMaterial(material, shaderFile)) {
 			markDirty();
 		}
-	}
-	ImGui::SameLine();
-	ImGui::BeginDisabled(renderManager == nullptr);
-	if (ImGui::Button("Recompile") && renderManager) {
-		RecompileShader(material, *renderManager);
 	}
 	ImGui::EndDisabled();
 
 	// --- Texture Picker ---
 	ImGui::Text("Base Color Texture");
-	if (material.GetTextureBaseColor() && renderManager) {
-		auto handle = renderManager->GetShaderResourceViewHandle(material.GetTextureBaseColor()->SRVIndex);
+	const auto* baseColorTex = material.GetTextureBaseColor();
+	std::string droppedTexPath;
+	bool texDropped = false;
+	if (baseColorTex && renderManager) {
+		auto handle = renderManager->GetShaderResourceViewHandle(baseColorTex->SRVIndex);
 		ImGui::Image((void*)handle.ptr, ImVec2(64.0f, 64.0f));
+		if (Editor::DragDrop::AcceptAssetDrop(
+				Editor::DragDrop::AssetKind::Texture,
+				droppedTexPath,
+				{ Editor::DragDrop::AssetKind::LuaScript })) {
+			texDropped = true;
+		}
 		ImGui::SameLine();
 	}
-	if (ImGui::Button("Select Texture")) {
+
+	const std::string currentBaseColorPath = baseColorTex ? baseColorTex->FilePath : std::string{};
+	bool selectTexClicked = false;
+	bool clearTexClicked = false;
+	std::string slotDroppedTexPath;
+	if (EditorUI::DrawAssetSlot(
+			"MeshRendererBaseColorTexture",
+			currentBaseColorPath,
+			"(None)",
+			Editor::DragDrop::AssetKind::Texture,
+			slotDroppedTexPath,
+			"Select Texture",
+			&selectTexClicked,
+			&clearTexClicked,
+			{ Editor::DragDrop::AssetKind::LuaScript })) {
+		droppedTexPath = slotDroppedTexPath;
+		texDropped = true;
+	}
+
+	std::string texPathToLoad;
+	if (texDropped) {
+		texPathToLoad = droppedTexPath;
+	} else if (selectTexClicked) {
 		COMDLG_FILTERSPEC texFilter[] = { { L"Texture Files", L"*.dds;*.png;*.jpg;*.jpeg;*.bmp;*.tga" } };
 		std::wstring initialDir;
 		if (EngineCore::ResourcePath::HasProjectRoot()) {
 			initialDir = Editor::FileOperations::Utf8ToWide(EngineCore::ResourcePath::ProjectAssetsDir());
 		}
-		std::string path = OpenFileDialog(texFilter, _countof(texFilter), initialDir.empty() ? nullptr : initialDir.c_str());
-		if (!path.empty() && renderManager) {
-			std::shared_ptr<EngineCore::Render::Types::TEXTURE> tex = renderManager->LoadTexture(path.c_str());
-			if (tex) {
-				material.SetTextureBaseColor(std::move(tex));
-				markDirty();
-			}
+		texPathToLoad = OpenFileDialog(texFilter, _countof(texFilter), initialDir.empty() ? nullptr : initialDir.c_str());
+	}
+
+	if (!texPathToLoad.empty() && renderManager) {
+		std::shared_ptr<EngineCore::Render::Types::TEXTURE> tex = renderManager->LoadTexture(texPathToLoad.c_str());
+		if (tex) {
+			material.SetTextureBaseColor(std::move(tex));
+			markDirty();
 		}
+	} else if (clearTexClicked) {
+		material.SetTextureBaseColor(nullptr);
+		markDirty();
 	}
 
 	ImGui::Separator();

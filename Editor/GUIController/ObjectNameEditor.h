@@ -4,6 +4,7 @@
 #include "Engine/Source/Manager/ObjectManager.h"
 #include "Engine/Source/Scene/SceneManager.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,6 +50,10 @@ class ObjectNameEditor {
     }
 
 public:
+    static bool IsEditing(std::uint64_t objectId) {
+        return s_ObjectID.has_value() && *s_ObjectID == objectId;
+    }
+
     // Returns true when the displayed name is clicked (also used for selection).
     static bool Draw(EngineCore::General::GameObject& object,
         bool selected = false, bool allowEdit = true) {
