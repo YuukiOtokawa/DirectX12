@@ -16,6 +16,45 @@ void SceneViewWindowController::Draw() {
 
 	m_GizmoController.DrawToolbar();
 
+	if (auto* editorApp = Editor::EditorApp::GetInstance()) {
+		using EngineCore::Render::SceneDebugMode;
+		static constexpr SceneDebugMode kModes[] = {
+			SceneDebugMode::Shaded,
+			SceneDebugMode::Wireframe,
+			SceneDebugMode::ColorBuffer,
+			SceneDebugMode::NormalBuffer,
+			SceneDebugMode::MaterialBuffer,
+			SceneDebugMode::EmissionBuffer,
+			SceneDebugMode::ShadowMap,
+		};
+		static const char* kModeLabels[] = {
+			"Shaded",
+			"Wireframe",
+			"Color",
+			"Normal",
+			"Material",
+			"Emission",
+			"Shadow",
+		};
+
+		const SceneDebugMode currentMode = editorApp->GetSceneDebugMode();
+		int currentIndex = 0;
+		for (int i = 0; i < IM_ARRAYSIZE(kModes); ++i) {
+			if (kModes[i] == currentMode) {
+				currentIndex = i;
+				break;
+			}
+		}
+
+		ImGui::SameLine();
+		ImGui::TextDisabled("|");
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(100.0f);
+		if (ImGui::Combo("Mode", &currentIndex, kModeLabels, IM_ARRAYSIZE(kModeLabels))) {
+			editorApp->SetSceneDebugMode(kModes[currentIndex]);
+		}
+	}
+
 	// Get aspect ratio of the original render texture (G-Buffer)
 	float aspect = 16.0f / 9.0f;
 	auto colorBuffer = renderManager->GetColorBuffer();

@@ -20,6 +20,7 @@ namespace EngineCore::Log {
 		std::string time;		// "HH:MM:SS"
 		std::string message;
 		uint32_t repeatCount;	// 1 以上
+		uint64_t frameCount = 0;
 	};
 
 	// 直前と同じレベル・本文なら、新しい行を作らず repeatCount を増やす

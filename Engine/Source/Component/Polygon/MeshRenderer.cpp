@@ -99,11 +99,16 @@ void MeshRenderer::DrawMesh(const DirectX::XMMATRIX& world, bool bindMaterial) {
 	}
 
 	// Issue Draw command
+	const D3D12_PRIMITIVE_TOPOLOGY topology = EngineCore::Render::ToD3D12PrimitiveTopology(meshFilter->GetPrimitiveTopology());
 	if (indexBuffer && !vertexData->GetIndices().empty()) {
+		const UINT indexCount = static_cast<UINT>(vertexData->GetIndices().size());
 		renderManager->GetGraphicsCommandList()->DrawIndexedInstanced(
-			static_cast<UINT>(vertexData->GetIndices().size()), 1, 0, 0, 0);
+			indexCount, 1, 0, 0, 0);
+		renderManager->RecordDrawCall(indexCount, topology);
 	} else {
+		const UINT vertexCount = static_cast<UINT>(vertexData->GetVertices().size());
 		renderManager->GetGraphicsCommandList()->DrawInstanced(
-			static_cast<UINT>(vertexData->GetVertices().size()), 1, 0, 0);
+			vertexCount, 1, 0, 0);
+		renderManager->RecordDrawCall(vertexCount, topology);
 	}
 }

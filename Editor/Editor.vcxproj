@@ -72,6 +72,9 @@
     <ClCompile Include="GUIController\ImGuiWindowController.cpp" />
     <ClCompile Include="GUIController\HierarchyWindowController.cpp" />
     <ClCompile Include="GUIController\WindowManager.cpp" />
+    <ClCompile Include="GUIController\SystemInfoWindowController.cpp" />
+    <ClCompile Include="GUIController\FrameProfilerWindowController.cpp" />
+    <ClCompile Include="Utility\SystemMonitor.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Component\EditorCameraController.h" />
@@ -90,6 +93,9 @@
     <ClInclude Include="Inspector\InspectorRegistry.h" />
     <ClInclude Include="GUIController\WindowManager.h" />
     <ClInclude Include="Inspector\MaterialPropertyInspector.h" />
+    <ClInclude Include="GUIController\SystemInfoWindowController.h" />
+    <ClInclude Include="GUIController\FrameProfilerWindowController.h" />
+    <ClInclude Include="Utility\SystemMonitor.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Engine\Core.vcxproj">

@@ -1,5 +1,9 @@
 #include "LogWindowController.h"
 
+#include <algorithm>
+#include <cctype>
+#include <string_view>
+
 using namespace GUIController::Window;
 using EngineCore::Log::Entry;
 using EngineCore::Log::Level;
@@ -29,6 +33,20 @@ namespace {
 			return false;
 		}
 	}
+
+	bool ContainsCaseInsensitive(std::string_view haystack, std::string_view needle) {
+		if (needle.empty()) {
+			return true;
+		}
+		auto it = std::search(
+			haystack.begin(), haystack.end(),
+			needle.begin(), needle.end(),
+			[](char a, char b) {
+				return std::tolower(static_cast<unsigned char>(a)) ==
+					std::tolower(static_cast<unsigned char>(b));
+			});
+		return it != haystack.end();
+	}
 }
 
 // タブの裏や折りたたみ中は Draw が呼ばれないので、タイトルはここで更新する
@@ -45,7 +63,8 @@ void LogWindowController::Update() {
 void LogWindowController::Draw() {
 	bool filterChanged = false;
 	const uint64_t revision = EngineCore::Log::GetRevision();
-	if (revision != m_LastRevision) {
+	const bool revisionChanged = (revision != m_LastRevision);
+	if (revisionChanged) {
 		m_Entries = EngineCore::Log::Snapshot();
 		m_LastRevision = revision;
 		filterChanged = true;
@@ -68,7 +87,7 @@ void LogWindowController::Draw() {
 	const bool wasShowInfo = m_ShowInfo;
 	const bool wasShowWarning = m_ShowWarning;
 	const bool wasShowError = m_ShowError;
-	DrawToolbar(selected);
+	DrawToolbar(selected, filterChanged);
 	if (wasShowInfo != m_ShowInfo || wasShowWarning != m_ShowWarning || wasShowError != m_ShowError) {
 		filterChanged = true;
 	}
@@ -76,7 +95,7 @@ void LogWindowController::Draw() {
 	if (filterChanged) {
 		m_VisibleIndices.clear();
 		for (int i = 0; i < static_cast<int>(m_Entries.size()); ++i) {
-			if (IsVisible(m_Entries[i].level)) {
+			if (IsVisible(m_Entries[i])) {
 				m_VisibleIndices.push_back(i);
 			}
 		}
@@ -84,7 +103,7 @@ void LogWindowController::Draw() {
 
 	const float detailHeight = selected ? ImGui::GetContentRegionAvail().y * 0.35f : 0.0f;
 	if (ImGui::BeginChild("##LogList", ImVec2(0.0f, -detailHeight), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
-		DrawList();
+		DrawList(m_AutoScroll && revisionChanged);
 	}
 	ImGui::EndChild();
 
@@ -96,12 +115,19 @@ void LogWindowController::Draw() {
 	}
 }
 
-void LogWindowController::DrawToolbar(const Entry* selected) {
+void LogWindowController::DrawToolbar(const Entry* selected, bool& filterChanged) {
 	ImGui::Checkbox("Info", &m_ShowInfo);
 	ImGui::SameLine();
 	ImGui::Checkbox("Warning", &m_ShowWarning);
 	ImGui::SameLine();
 	ImGui::Checkbox("Error", &m_ShowError);
+	ImGui::SameLine();
+	ImGui::Checkbox("Auto-scroll", &m_AutoScroll);
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(180.0f);
+	if (ImGui::InputTextWithHint("##Search", "Search...", m_SearchBuffer, sizeof(m_SearchBuffer))) {
+		filterChanged = true;
+	}
 	ImGui::SameLine();
 	if (ImGui::Button("Clear")) {
 		EngineCore::Log::Clear();
@@ -114,7 +140,7 @@ void LogWindowController::DrawToolbar(const Entry* selected) {
 	ImGui::EndDisabled();
 }
 
-void LogWindowController::DrawList() {
+void LogWindowController::DrawList(bool shouldAutoScroll) {
 	ImGuiListClipper clipper;
 	clipper.Begin(static_cast<int>(m_VisibleIndices.size()));
 	while (clipper.Step()) {
@@ -122,7 +148,7 @@ void LogWindowController::DrawList() {
 			const Entry& entry = m_Entries[m_VisibleIndices[row]];
 
 			// 行の高さを揃えるため、一覧には本文の最初の行だけを出す
-			std::string label = entry.time + " [" + ToString(entry.level) + "] " + entry.message.substr(0, entry.message.find('\n'));
+			std::string label = "[F:" + std::to_string(entry.frameCount) + "] " + entry.time + " [" + ToString(entry.level) + "] " + entry.message.substr(0, entry.message.find('\n'));
 			if (entry.repeatCount > 1) {
 				label += " (x" + std::to_string(entry.repeatCount) + ")";
 			}
@@ -145,8 +171,7 @@ void LogWindowController::DrawList() {
 	}
 	clipper.End();
 
-	// 末尾を表示中のときだけ追従する
-	if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) {
+	if (shouldAutoScroll) {
 		ImGui::SetScrollHereY(1.0f);
 	}
 }
@@ -157,10 +182,18 @@ void LogWindowController::DrawDetail(const Entry& entry) {
 	ImGui::PopTextWrapPos();
 }
 
-bool LogWindowController::IsVisible(Level level) const {
-	switch (level) {
-	case Level::Info: return m_ShowInfo;
-	case Level::Warning: return m_ShowWarning;
-	default: return m_ShowError;
+bool LogWindowController::IsVisible(const Entry& entry) const {
+	bool levelVisible = false;
+	switch (entry.level) {
+	case Level::Info: levelVisible = m_ShowInfo; break;
+	case Level::Warning: levelVisible = m_ShowWarning; break;
+	default: levelVisible = m_ShowError; break;
 	}
+	if (!levelVisible) {
+		return false;
+	}
+	if (m_SearchBuffer[0] != '\0') {
+		return ContainsCaseInsensitive(entry.message, m_SearchBuffer);
+	}
+	return true;
 }

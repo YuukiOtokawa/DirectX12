@@ -9,6 +9,7 @@
 #include "Engine/Source/Component/PostProcessComponent.h"
 #include "Engine/Source/Utility/WorldInitializer.h"
 #include "Engine/Source/Utility/FrameTime.h"
+#include "Engine/Source/Utility/Profiler.h"
 #include "Engine/Source/Input/Input.h"
 #include "Engine/Source/Script/ScriptSystem.h"
 #include "Engine/Source/Scene/SceneManager.h"
@@ -63,37 +64,73 @@ namespace EngineCore {
 		CreateDefaultScene();
 	}
 
-	void Engine::Update() {
-		// このフレームの経過時間と入力を、オブジェクトの Update より先に確定する
-		Time::Tick();
-		Input::Update();
+	void Engine::Update(Time::TickMode mode) {
+		{
+			PROFILE_CPU_SCOPE("Time & Input");
+			// このフレームの経過時間と入力を、オブジェクトの Update より先に確定する
+			Time::Tick(mode);
+			Input::Update();
+		}
 
-		// スクリプトのホットリロード（エディタだけ）。コールバックの途中でクラスが入れ替わらないよう、オブジェクトの Update より前に行う
-		m_ScriptSystem->Update();
+		{
+			PROFILE_CPU_SCOPE("ScriptSystem::Update");
+			// スクリプトのホットリロード（エディタだけ）。コールバックの途中でクラスが入れ替わらないよう、オブジェクトの Update より前に行う
+			m_ScriptSystem->Update();
+		}
 
-		// 前フレームのGUIで要求された削除を、コマンド記録前に処理する
-		m_ObjectManager->FlushRemovedObjects();
+		{
+			PROFILE_CPU_SCOPE("FlushRemovedObjects");
+			// 前フレームのGUIで要求された削除を、コマンド記録前に処理する
+			m_ObjectManager->FlushRemovedObjects();
+		}
 
-		// スクリプト等から予約されたシーン切替をフレーム境界で実行する
-		m_SceneManager->ConsumePendingSceneLoad();
+		{
+			PROFILE_CPU_SCOPE("SceneManager::ConsumePending");
+			// スクリプト等から予約されたシーン切替をフレーム境界で実行する
+			m_SceneManager->ConsumePendingSceneLoad();
+		}
 
-		// Update scene objects
-		m_ObjectManager->UpdateObjects();
-		// 全オブジェクトの Update の後（カメラの追従など、動いた後の位置を使う処理のため）
-		m_ObjectManager->LateUpdateObjects();
+		{
+			PROFILE_CPU_SCOPE("ObjectManager::UpdateObjects");
+			// Update scene objects
+			m_ObjectManager->UpdateObjects();
+		}
+
+		{
+			PROFILE_CPU_SCOPE("ObjectManager::LateUpdateObjects");
+			// 全オブジェクトの Update の後（カメラの追従など、動いた後の位置を使う処理のため）
+			m_ObjectManager->LateUpdateObjects();
+		}
+	}
+
+	void Engine::UpdatePaused(std::optional<std::uint64_t> editorCameraObjectID) {
+		{
+			PROFILE_CPU_SCOPE("Time & Input");
+			Time::Tick(Time::TickMode::PausedNoAdvance);
+			Input::Update();
+		}
+
+		{
+			PROFILE_CPU_SCOPE("FlushRemovedObjects");
+			m_ObjectManager->FlushRemovedObjects();
+		}
+
+		if (editorCameraObjectID.has_value()) {
+			PROFILE_CPU_SCOPE("ObjectManager::UpdateObjects");
+			m_ObjectManager->UpdateObjectByID(*editorCameraObjectID);
+		}
 	}
 
 	void Engine::BeginFrame() {
+		PROFILE_CPU_SCOPE("BeginFrame (PendingResizes)");
 		// Handle any safely deferred render target resizes
 		m_RenderManager->ApplyPendingResizes();
 	}
 
 	void Engine::RenderView(General::Camera* camera, Render::RenderTargetType target) {
 		if (!camera) {
-			// Clear the target to black if no active camera exists
-			m_RenderManager->SetCurrentTarget(target);
-			m_RenderManager->DrawGeometryBegin();
-			m_RenderManager->DrawEnd();
+			// Clear the target to black if no active camera exists without touching G-Buffer state
+			m_RenderManager->ClearViewTarget(target);
 			return;
 		}
 

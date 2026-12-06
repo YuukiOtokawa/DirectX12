@@ -73,6 +73,8 @@ namespace EngineCore::Manager {
 		}
 
 		void UpdateObjects();
+		// 指定 ID のオブジェクトのみ Update する（Pause 中の EditorCamera 更新用）
+		void UpdateObjectByID(uint64_t id);
 		// UpdateObjects の後に呼ぶ。全オブジェクトの LateUpdate
 		void LateUpdateObjects();
 		void DrawObjects();

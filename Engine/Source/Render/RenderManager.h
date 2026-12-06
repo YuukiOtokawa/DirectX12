@@ -14,6 +14,8 @@
 #include "RenderTargetType.h"
 #include "RenderTargetManager.h"
 #include "VertexTypes.h"
+#include "GpuProfiler.h"
+#include "Engine/Source/Utility/RenderStats.h"
 #include <memory>
 #include "Engine/Public/EngineAPI.h"
 
@@ -73,7 +75,7 @@ namespace EngineCore::Render {
 		// フレーム単位の値（b4）。RenderManager::DrawGeometryBegin で書き込む。Common.hlsli の FrameConstantBuffer と一致させること
 		struct FRAME_CONSTANT
 		{
-			float			Time;          // 起動からの経過秒数
+			float			Time;          // スケール済み累積経過秒数（Pause / TimeScale=0 で停止）
 			float			DeltaTime;     // 前フレームからの経過秒数
 			unsigned int	FrameIndex;    // Tick した回数（下位32bit）
 			float			Padding;
@@ -135,6 +137,17 @@ namespace EngineCore::Render {
 	using Types::RENDER_TARGET;
 	using Types::VERTEX_BUFFER;
 	using Types::INDEX_BUFFER;
+
+	enum class SceneDebugMode
+	{
+		Shaded,
+		Wireframe,
+		ColorBuffer,
+		NormalBuffer,
+		MaterialBuffer,
+		EmissionBuffer,
+		ShadowMap
+	};
 
 	class ENGINE_API RenderManager
 	{
@@ -213,6 +226,12 @@ namespace EngineCore::Render {
 		bool						m_MaterialTexInitialized = false;
 
 		bool						m_IsShadowPass = false;
+		RenderStats					m_RenderStats;
+		ID3D12PipelineState*		m_LastBoundPSO = nullptr;
+		GpuProfiler					m_GpuProfiler;
+		bool						m_GpuProfilerEnabled = false;
+		SceneDebugMode				m_SceneDebugMode = SceneDebugMode::Shaded;
+
 		void Init(HWND hWnd);
 		std::unique_ptr<TEXTURE> CreateSolidTexture(const uint8_t (&pixel)[4], ComPtr<ID3D12Resource>& upload);
 		// タイル可能なグラディエントノイズの 3D テクスチャを CPU で作ってアップロードする（コマンドリスト記録中に呼ぶ）
@@ -345,10 +364,10 @@ namespace EngineCore::Render {
 		bool SetPipelineState(const char* PiplineName);
 		bool SetPipelineState(ID3D12PipelineState* pipeline);
 		// キャッシュから引き、無ければ生成する。コンパイル失敗時は nullptr（失敗もキャッシュされる）
-		ID3D12PipelineState* GetOrCreatePipeline(const std::string& shaderFile, RenderPassType passType, const char* vsEntry = "vtx", const char* psEntry = "pix", CullMode cullMode = CullMode::Back);
+		ID3D12PipelineState* GetOrCreatePipeline(const std::string& shaderFile, RenderPassType passType, const char* vsEntry = "vtx", const char* psEntry = "pix", CullMode cullMode = CullMode::Back, bool wireframe = false);
 		// 再コンパイルし、成功したときだけ同じシェーダーファイルの既存PSOを全て差し替える
 		bool ReloadPipeline(const std::string& shaderFile, RenderPassType passType, CullMode cullMode = CullMode::Back);
-		ComPtr<ID3D12PipelineState> CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType = RenderPassType::DeferredOpaque, const char* vsEntry = "vtx", const char* psEntry = "pix", CullMode cullMode = CullMode::Back);
+		ComPtr<ID3D12PipelineState> CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType = RenderPassType::DeferredOpaque, const char* vsEntry = "vtx", const char* psEntry = "pix", CullMode cullMode = CullMode::Back, bool wireframe = false);
 		void ResolveDeferredLighting();
 		[[deprecated("Use BeginForwardOpaquePass or BeginForwardTransparentPass instead")]]void BeginForwardPass(); // TODO : Delete
         void BeginForwardOpaquePass();
@@ -422,6 +441,32 @@ namespace EngineCore::Render {
 		unsigned int GetBloomMipCount() const { return m_RenderTargetManager.GetBloomMipCount(); }
 
 		bool IsShadowPass() const { return m_IsShadowPass; }
+
+		// --- RenderStats & System Metrics (Phase 1) ---
+		void SetRenderStatsEnabled(bool enabled) { m_RenderStats.SetEnabled(enabled); }
+		bool IsRenderStatsEnabled() const { return m_RenderStats.IsEnabled(); }
+		void BeginFrameStats() { m_RenderStats.BeginFrame(); }
+		void EndFrameStats() { m_RenderStats.EndFrame(); }
+		const RenderStatsSnapshot& GetLastFrameStats() const { return m_RenderStats.GetLastFrameStats(); }
+		void RecordDrawCall(uint32_t vertexOrIndexCount, D3D_PRIMITIVE_TOPOLOGY topology, bool isFullscreenPass = false);
+		GpuMemoryInfo GetGpuMemoryInfo() const;
+		DescriptorStats GetDescriptorStats() const;
+
+		// --- GPU Profiler & PIX Markers (Phase 2) ---
+		void SetGpuProfilerEnabled(bool enabled);
+		bool IsGpuProfilerEnabled() const { return m_GpuProfilerEnabled; }
+		void BeginGpuFrame(uint64_t frameIndex);
+		void BeginGpuScope(const char* name);
+		void EndGpuScope();
+
+		// --- Graphics Debug View / Barrier Helpers (Phase 3a) ---
+		void ClearViewTarget(RenderTargetType type);
+		void TransitionLightedColorToSRV();
+		void TransitionLightedColorToRT();
+
+		// --- SceneView Debug Mode (Phase 3c) ---
+		void SetSceneDebugMode(SceneDebugMode mode) { m_SceneDebugMode = mode; }
+		SceneDebugMode GetSceneDebugMode() const { return m_SceneDebugMode; }
 	private:
 		struct ActivePostProcessPass {
 			std::string name;
@@ -430,9 +475,9 @@ namespace EngineCore::Render {
 		};
 		std::vector<ActivePostProcessPass> m_ActivePostProcessPasses;
 
-		static std::string MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode);
+		static std::string MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode, bool wireframe = false);
 		// パス種別からRTV構成を決めてPSOを作る（キャッシュには触らない）
-		ComPtr<ID3D12PipelineState> CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode);
+		ComPtr<ID3D12PipelineState> CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode, bool wireframe = false);
 
 		BloomSettings m_BloomSettings;
 	};

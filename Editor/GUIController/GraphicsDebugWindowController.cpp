@@ -1,31 +1,54 @@
 #include "GraphicsDebugWindowController.h"
 
+#include "Editor/EditorApp.h"
 #include "Engine/Source/Render/RenderManager.h"
 
+namespace {
+	void DrawRenderTargetPreview(const char* label, const EngineCore::Render::RENDER_TARGET* rt) {
+		ImGui::Text("%s", label);
+		if (rt && rt->SRVHandle.ptr != 0) {
+			ImGui::Image((void*)rt->SRVHandle.ptr, ImVec2(300.0f, 200.0f));
+		} else {
+			ImGui::TextDisabled("(unavailable)");
+		}
+	}
+}
+
 void GUIController::Window::GraphicsDebugWindowController::Draw() {
-	ImGui::Text("Color Buffer");
-	ImGui::Image((void*)EngineCore::Render::RenderManager::GetInstance()->GetColorBuffer()->SRVHandle.ptr,
-				 ImVec2(300.0f, 200.0f));
-    ImGui::Text("Shadow Buffer");
-    ImGui::Image((void *)EngineCore::Render::RenderManager::GetInstance()->GetShadowMapBuffer()->SRVHandle.ptr,
-                 ImVec2(300.0f, 200.0f));
-	ImGui::Text("Normal Buffer");
-	ImGui::Image((void*)EngineCore::Render::RenderManager::GetInstance()->GetNormalBuffer()->SRVHandle.ptr,
-				 ImVec2(300.0f, 200.0f));
-    // Position Buffer は廃止（Deferredで深度から復元する）。
-    // 深度はImGui描画時点で DEPTH_WRITE 状態なので、そのままSRVとして表示はできない
-	ImGui::Text("Material Buffer");
-	ImGui::Image((void*)EngineCore::Render::RenderManager::GetInstance()->GetMaterialBuffer()->SRVHandle.ptr,
-				 ImVec2(300.0f, 200.0f));
-	ImGui::Text("Emission Buffer");
-	ImGui::Image((void*)EngineCore::Render::RenderManager::GetInstance()->GetEmissionBuffer()->SRVHandle.ptr,
-				 ImVec2(300.0f, 200.0f));
-	ImGui::Text("PostProcess Buffer");
-	ImGui::Image((void*)EngineCore::Render::RenderManager::GetInstance()->GetPostProcessBuffer()->SRVHandle.ptr,
-				 ImVec2(300.0f, 200.0f));
-	ImGui::Text("Lighted Color Buffer");
-	ImGui::Image((void*)EngineCore::Render::RenderManager::GetInstance()->GetLightedColorBuffer()->SRVHandle.ptr,
-				 ImVec2(300.0f, 200.0f));
+	auto* editorApp = Editor::EditorApp::GetInstance();
+	if (editorApp) {
+		int sourceIndex = (editorApp->GetDebugViewSource() == Editor::DebugViewSource::GameView) ? 1 : 0;
+		const char* sourceItems[] = { "Scene View", "Game View" };
+		ImGui::SetNextItemWidth(160.0f);
+		if (ImGui::Combo("Source", &sourceIndex, sourceItems, IM_ARRAYSIZE(sourceItems))) {
+			editorApp->SetDebugViewSource(
+				sourceIndex == 1 ? Editor::DebugViewSource::GameView : Editor::DebugViewSource::SceneView);
+		}
+
+		if (editorApp->GetDebugViewSource() == Editor::DebugViewSource::GameView &&
+			!editorApp->HasActiveGameCamera()) {
+			ImGui::TextColored(
+				ImVec4(1.0f, 0.8f, 0.2f, 1.0f),
+				"No active Game Camera in scene (buffers show previous pass)");
+		}
+		ImGui::Separator();
+	}
+
+	auto* renderManager = EngineCore::Render::RenderManager::GetInstance();
+	if (!renderManager) {
+		ImGui::TextDisabled("RenderManager is unavailable.");
+		return;
+	}
+
+	DrawRenderTargetPreview("Color Buffer", renderManager->GetColorBuffer());
+	DrawRenderTargetPreview("Shadow Buffer", renderManager->GetShadowMapBuffer());
+	DrawRenderTargetPreview("Normal Buffer", renderManager->GetNormalBuffer());
+	// Position Buffer は廃止（Deferredで深度から復元する）。
+	// 深度はImGui描画時点で DEPTH_WRITE 状態なので、そのままSRVとして表示はできない
+	DrawRenderTargetPreview("Material Buffer", renderManager->GetMaterialBuffer());
+	DrawRenderTargetPreview("Emission Buffer", renderManager->GetEmissionBuffer());
+	DrawRenderTargetPreview("PostProcess Buffer", renderManager->GetPostProcessBuffer());
+	DrawRenderTargetPreview("Lighted Color Buffer", renderManager->GetLightedColorBuffer());
 
 	DrawBloom();
 }

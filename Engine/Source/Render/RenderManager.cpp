@@ -6,6 +6,7 @@
 #include "Engine/Source/Utility/Log.h"
 #include "Engine/Source/Utility/ResourcePath.h"
 #include "Engine/Source/Utility/FrameTime.h"
+#include "Engine/Source/Utility/Profiler.h"
 #include "dxgiformat.h"
 #include <d3dcompiler.h>
 #include <algorithm>
@@ -49,6 +50,7 @@ RenderManager::RenderManager(HWND hWnd)
 RenderManager::~RenderManager()
 {
 	WaitGPU();
+	m_GpuProfiler.Shutdown();
 /*
 #if defined(_DEBUG)
 	//ReportLiveDeviceObjects
@@ -513,6 +515,7 @@ void RenderManager::DrawGeometryBegin() {
             depthBufferHandle, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
 
 		m_IsShadowPass = true;
+		BeginGpuScope("ShadowPass");
 	}
 	else {
 		RENDER_TARGET* colorBuffer = m_RenderTargetManager.GetColorBuffer();
@@ -632,11 +635,14 @@ void RenderManager::DrawEnd()
         }
 
 		m_IsShadowPass = false;
+		EndGpuScope();
     }
 	else {
 		RENDER_TARGET* lightedColorBuffer = m_RenderTargetManager.GetLightedColorBuffer();
 		RENDER_TARGET* target = (m_RenderTargetManager.GetCurrentTarget() == RENDER_TARGET_TYPE::GAME_VIEW) ? m_RenderTargetManager.GetGameViewTarget() : m_RenderTargetManager.GetSceneViewTarget();
 		if (target) {
+			PROFILE_CPU_SCOPE("BlitToViewTarget");
+			BeginGpuScope("BlitToTarget");
 			// 1) Transition m_LightedColorBuffer: RENDER_TARGET -> PIXEL_SHADER_RESOURCE
 			{
 				auto trans = CD3DX12_RESOURCE_BARRIER::Transition(
@@ -676,8 +682,23 @@ void RenderManager::DrawEnd()
 
 			// 5) Render screen copy with scaling (1920x1080 lighted buffer -> target resolution)
 			// PSO がなければ黒くクリアしたまま（シェーダーの失敗はログに記録済み）
+			RENDER_TARGET* sourceTex = lightedColorBuffer;
+			if (m_RenderTargetManager.GetCurrentTarget() == RENDER_TARGET_TYPE::SCENE_VIEW) {
+				switch (m_SceneDebugMode) {
+				case SceneDebugMode::ColorBuffer:    sourceTex = m_RenderTargetManager.GetColorBuffer(); break;
+				case SceneDebugMode::NormalBuffer:   sourceTex = m_RenderTargetManager.GetNormalBuffer(); break;
+				case SceneDebugMode::MaterialBuffer: sourceTex = m_RenderTargetManager.GetMaterialBuffer(); break;
+				case SceneDebugMode::EmissionBuffer: sourceTex = m_RenderTargetManager.GetEmissionBuffer(); break;
+				case SceneDebugMode::ShadowMap:      sourceTex = m_RenderTargetManager.GetShadowMapBuffer(); break;
+				default: break;
+				}
+				if (!sourceTex) {
+					sourceTex = lightedColorBuffer;
+				}
+			}
+
 			if (SetPipelineState("Screen")) {
-				SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, lightedColorBuffer);
+				SetTexture(RenderManager::TEXTURE_TYPE::BASE_COLOR, sourceTex);
 				DrawScreen();
 			}
 
@@ -698,6 +719,7 @@ void RenderManager::DrawEnd()
 					D3D12_RESOURCE_STATE_RENDER_TARGET);
 				m_GraphicsCommandList->ResourceBarrier(1, &trans);
 			}
+			EndGpuScope();
 		}
 	}
 }
@@ -1302,6 +1324,8 @@ void EngineCore::Render::RenderManager::EndForwardTransparentPass() {
 }
 
 void RenderManager::FrameEnd() {
+	PROFILE_CPU_SCOPE("FrameEnd");
+
 	// Transition back buffer: RENDER_TARGET -> PRESENT
 	{
 		auto trans = CD3DX12_RESOURCE_BARRIER::Transition(
@@ -1311,8 +1335,13 @@ void RenderManager::FrameEnd() {
 		m_GraphicsCommandList->ResourceBarrier(1, &trans);
 	}
 
+	if (m_GpuProfilerEnabled) {
+		m_GpuProfiler.EndFrame(m_GraphicsCommandList.Get());
+	}
+
 	// Execute command lists
 	{
+		PROFILE_CPU_SCOPE("ExecuteCommandList");
 		HRESULT hr = m_GraphicsCommandList->Close();
 		Log::ThrowIfFailed(hr, "Command list Close failed");
 
@@ -1327,18 +1356,23 @@ void RenderManager::FrameEnd() {
 
 	// Swap buffers and wait for the target back buffer's GPU completion
 	{
-		HRESULT hr = m_SwapChain->Present(2, 0);
-		if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
-			Log::ThrowIfFailed(hr, "Device lost on Present, removed reason: " + Log::FormatHresult(m_Device->GetDeviceRemovedReason()));
+		{
+			PROFILE_CPU_SCOPE("Present");
+			HRESULT hr = m_SwapChain->Present(0, 0);
+			if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+				Log::ThrowIfFailed(hr, "Device lost on Present, removed reason: " + Log::FormatHresult(m_Device->GetDeviceRemovedReason()));
+			}
+			Log::ThrowIfFailed(hr, "Present failed");
 		}
-		Log::ThrowIfFailed(hr, "Present failed");
 
 		m_RTIndex = m_SwapChain->GetCurrentBackBufferIndex();
 
-
-		if (m_Fence->GetCompletedValue() < m_Frame[m_RTIndex]) {
-			m_Fence->SetEventOnCompletion(m_Frame[m_RTIndex], m_FenceEvent);
-			WaitForSingleObjectEx(m_FenceEvent, INFINITE, FALSE);
+		{
+			PROFILE_CPU_SCOPE("WaitFence");
+			if (m_Fence->GetCompletedValue() < m_Frame[m_RTIndex]) {
+				m_Fence->SetEventOnCompletion(m_Frame[m_RTIndex], m_FenceEvent);
+				WaitForSingleObjectEx(m_FenceEvent, INFINITE, FALSE);
+			}
 		}
 
 		// GPU側で実行が完了したPSO/テクスチャ/その他を解放する
@@ -1346,6 +1380,10 @@ void RenderManager::FrameEnd() {
 		m_PendingReleasePSOs.ReleaseCompleted(completedValue);
 		m_PendingReleaseTextures.ReleaseCompleted(completedValue);
 		m_PendingReleaseObjects.ReleaseCompleted(completedValue);
+
+		if (m_GpuProfilerEnabled) {
+			m_GpuProfiler.CollectResults(m_RTIndex);
+		}
 	}
 
 
@@ -1356,6 +1394,7 @@ void RenderManager::FrameEnd() {
 
 	hr = m_GraphicsCommandList->Reset(m_GraphicsCommandAllocator[m_RTIndex].Get(), m_PipelineState["Deferred"].Get());
 	Log::ThrowIfFailed(hr, "Command list Reset failed");
+	m_LastBoundPSO = m_PipelineState["Deferred"].Get();
 
 	// このバッファ(m_RTIndex)を使う前フレームのGPU実行はフェンスで完了済みなので、
 	// ここで1回だけ定数バッファリングを巻き戻す（フレーム内の全パスで共有）
@@ -1393,6 +1432,7 @@ void RenderManager::DrawScreen()
 
 	//描画
 	m_GraphicsCommandList->DrawInstanced(4, 1, 0, 0);
+	RecordDrawCall(4, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, true);
 
 
 }
@@ -1411,7 +1451,7 @@ std::unique_ptr<TEXTURE> RenderManager::LoadTexture(const char* FileName)
 
 
 
-ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode)
+ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode, bool wireframe)
 {
 
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineStateDesc{};
@@ -1540,7 +1580,7 @@ ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* ShaderFile
 	case CullMode::Back:
 	default:              pipelineStateDesc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;  break;
 	}
-	pipelineStateDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+	pipelineStateDesc.RasterizerState.FillMode = (wireframe && passType != RenderPassType::PostProcess) ? D3D12_FILL_MODE_WIREFRAME : D3D12_FILL_MODE_SOLID;
 	pipelineStateDesc.RasterizerState.FrontCounterClockwise = FALSE;
 	pipelineStateDesc.RasterizerState.DepthBias = 0;
 	pipelineStateDesc.RasterizerState.DepthBiasClamp = 0;
@@ -2209,37 +2249,43 @@ bool RenderManager::SetPipelineState(ID3D12PipelineState* pipeline)
 		return false;
 	}
 
+	if (m_LastBoundPSO != pipeline) {
+		m_LastBoundPSO = pipeline;
+		m_RenderStats.RecordPsoBind();
+	}
+
 	m_GraphicsCommandList->SetPipelineState(pipeline);
 	return true;
 }
 
-std::string RenderManager::MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode)
+std::string RenderManager::MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode, bool wireframe)
 {
 	// 先頭は "shaderFile|" のまま（ReloadPipeline が前方一致で同じファイルの PSO を全部捨てる）
-	return shaderFile + "|" + std::to_string(static_cast<int>(passType)) + "|" + vsEntry + "|" + psEntry + "|" + std::to_string(static_cast<int>(cullMode));
+	return shaderFile + "|" + std::to_string(static_cast<int>(passType)) + "|" + vsEntry + "|" + psEntry + "|" + std::to_string(static_cast<int>(cullMode)) + "|" + (wireframe ? "1" : "0");
 }
 
-ComPtr<ID3D12PipelineState> RenderManager::CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode)
+ComPtr<ID3D12PipelineState> RenderManager::CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode, bool wireframe)
 {
 	// G-Buffer へ書くパスだけMRT4枚（Color/Normal/Material/Emission）、それ以外は1枚
 	if (passType == RenderPassType::DeferredOpaque) {
-		return CreatePipeline(shaderFile.c_str(), RenderTargetManager::GBUFFER_FORMATS, RenderTargetManager::GBUFFER_COUNT, passType, vsEntry, psEntry, cullMode);
+		return CreatePipeline(shaderFile.c_str(), RenderTargetManager::GBUFFER_FORMATS, RenderTargetManager::GBUFFER_COUNT, passType, vsEntry, psEntry, cullMode, wireframe);
 	}
 
 	DXGI_FORMAT RTVFormats[] = { DXGI_FORMAT_R16G16B16A16_FLOAT };
-	return CreatePipeline(shaderFile.c_str(), RTVFormats, _countof(RTVFormats), passType, vsEntry, psEntry, cullMode);
+	return CreatePipeline(shaderFile.c_str(), RTVFormats, _countof(RTVFormats), passType, vsEntry, psEntry, cullMode, wireframe);
 }
 
-ID3D12PipelineState* RenderManager::GetOrCreatePipeline(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode)
+ID3D12PipelineState* RenderManager::GetOrCreatePipeline(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode, bool wireframe)
 {
-	std::string key = MakePipelineKey(shaderFile, passType, vsEntry, psEntry, cullMode);
+	const bool effectiveWireframe = wireframe || (m_SceneDebugMode == SceneDebugMode::Wireframe && passType != RenderPassType::PostProcess);
+	std::string key = MakePipelineKey(shaderFile, passType, vsEntry, psEntry, cullMode, effectiveWireframe);
 	auto it = m_PipelineCache.find(key);
 	if (it != m_PipelineCache.end()) {
 		return it->second.Get();
 	}
 
 	// 失敗(nullptr)もキャッシュして、毎フレームのコンパイルエラー連発を防ぐ
-	ComPtr<ID3D12PipelineState> pipeline = CreatePipelineForPass(shaderFile, passType, vsEntry, psEntry, cullMode);
+	ComPtr<ID3D12PipelineState> pipeline = CreatePipelineForPass(shaderFile, passType, vsEntry, psEntry, cullMode, effectiveWireframe);
 	m_PipelineCache[key] = pipeline;
 	return pipeline.Get();
 }
@@ -2300,6 +2346,8 @@ void EngineCore::Render::RenderManager::ResizeTarget(RENDER_TARGET_TYPE type, un
 void EngineCore::Render::RenderManager::ApplyPendingResizes() {
 	if (!m_RenderTargetManager.HasPendingResize()) return;
 
+	m_GpuProfiler.InvalidateAllSlots();
+
 	bool wasSwapChainResize = m_RenderTargetManager.HasPendingSwapChainResize();
 
 	// Close command list first to release all state cache references
@@ -2327,6 +2375,148 @@ void EngineCore::Render::RenderManager::ApplyPendingResizes() {
 	// Re-reset the command list under the current back buffer index with clean allocator
 	HRESULT hr = m_GraphicsCommandList->Reset(m_GraphicsCommandAllocator[m_RTIndex].Get(), m_PipelineState["Deferred"].Get());
 	Log::ThrowIfFailed(hr, "Command list Reset after resize failed");
+	m_LastBoundPSO = m_PipelineState["Deferred"].Get();
+}
+
+void RenderManager::RecordDrawCall(uint32_t vertexOrIndexCount, D3D_PRIMITIVE_TOPOLOGY topology, bool isFullscreenPass)
+{
+	m_RenderStats.RecordDrawCall(vertexOrIndexCount, topology, GetCurrentTarget(), m_IsShadowPass, isFullscreenPass);
+}
+
+GpuMemoryInfo RenderManager::GetGpuMemoryInfo() const
+{
+	GpuMemoryInfo info{};
+	if (!m_Adapter) {
+		return info;
+	}
+
+	DXGI_ADAPTER_DESC1 desc{};
+	if (SUCCEEDED(m_Adapter->GetDesc1(&desc))) {
+		int len = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, nullptr, 0, nullptr, nullptr);
+		if (len > 1) {
+			info.adapterName.resize(static_cast<size_t>(len - 1));
+			WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, info.adapterName.data(), len, nullptr, nullptr);
+		}
+		info.dedicatedVideoMemoryBytes = static_cast<uint64_t>(desc.DedicatedVideoMemory);
+	}
+
+	DXGI_QUERY_VIDEO_MEMORY_INFO memInfo{};
+	if (SUCCEEDED(m_Adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memInfo))) {
+		info.vramUsageBytes = static_cast<uint64_t>(memInfo.CurrentUsage);
+		info.vramBudgetBytes = static_cast<uint64_t>(memInfo.Budget);
+	}
+
+	return info;
+}
+
+DescriptorStats RenderManager::GetDescriptorStats() const
+{
+	DescriptorStats stats{};
+	stats.srvCapacity = m_SRVAllocator.GetPoolCapacity();
+	const uint32_t srvAvail = static_cast<uint32_t>(m_SRVAllocator.GetAvailableCount());
+	stats.srvUsed = (stats.srvCapacity >= srvAvail) ? (stats.srvCapacity - srvAvail) : 0;
+
+	stats.rtvCapacity = m_RTVAllocator.GetPoolCapacity();
+	const uint32_t rtvAvail = static_cast<uint32_t>(m_RTVAllocator.GetAvailableCount());
+	stats.rtvUsed = (stats.rtvCapacity >= rtvAvail) ? (stats.rtvCapacity - rtvAvail) : 0;
+
+	stats.materialBlockCapacity = MATERIAL_BLOCK_MAX;
+	const uint32_t matAvail = static_cast<uint32_t>(m_MaterialBlockPool.size());
+	stats.materialBlockUsed = (MATERIAL_BLOCK_MAX >= matAvail) ? (MATERIAL_BLOCK_MAX - matAvail) : 0;
+	return stats;
+}
+
+void RenderManager::SetGpuProfilerEnabled(bool enabled)
+{
+	if (enabled && !m_GpuProfiler.IsInitialized()) {
+		if (!m_GpuProfiler.Init(m_Device.Get(), m_CommandQueue.Get())) {
+			m_GpuProfilerEnabled = false;
+			return;
+		}
+	}
+	m_GpuProfilerEnabled = enabled;
+}
+
+void RenderManager::BeginGpuFrame(uint64_t frameIndex)
+{
+	if (!m_GpuProfilerEnabled) {
+		return;
+	}
+	m_GpuProfiler.BeginFrame(m_GraphicsCommandList.Get(), m_RTIndex, frameIndex);
+}
+
+void RenderManager::BeginGpuScope(const char* name)
+{
+	if (!m_GpuProfilerEnabled) {
+		return;
+	}
+	m_GpuProfiler.BeginScope(m_GraphicsCommandList.Get(), name);
+}
+
+void RenderManager::EndGpuScope()
+{
+	if (!m_GpuProfilerEnabled) {
+		return;
+	}
+	m_GpuProfiler.EndScope(m_GraphicsCommandList.Get());
+}
+
+void RenderManager::ClearViewTarget(RenderTargetType type)
+{
+	RENDER_TARGET* target = nullptr;
+	if (type == RENDER_TARGET_TYPE::GAME_VIEW) {
+		target = m_RenderTargetManager.GetGameViewTarget();
+	} else if (type == RENDER_TARGET_TYPE::SCENE_VIEW) {
+		target = m_RenderTargetManager.GetSceneViewTarget();
+	}
+	if (!target || !target->Resource) {
+		return;
+	}
+
+	{
+		auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+			target->Resource.Get(),
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+			D3D12_RESOURCE_STATE_RENDER_TARGET);
+		m_GraphicsCommandList->ResourceBarrier(1, &barrier);
+	}
+
+	FLOAT clearColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+	m_GraphicsCommandList->ClearRenderTargetView(target->RTVHandle, clearColor, 0, nullptr);
+
+	{
+		auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+			target->Resource.Get(),
+			D3D12_RESOURCE_STATE_RENDER_TARGET,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		m_GraphicsCommandList->ResourceBarrier(1, &barrier);
+	}
+}
+
+void RenderManager::TransitionLightedColorToSRV()
+{
+	RENDER_TARGET* lighted = m_RenderTargetManager.GetLightedColorBuffer();
+	if (!lighted || !lighted->Resource) {
+		return;
+	}
+	auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+		lighted->Resource.Get(),
+		D3D12_RESOURCE_STATE_RENDER_TARGET,
+		D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	m_GraphicsCommandList->ResourceBarrier(1, &barrier);
+}
+
+void RenderManager::TransitionLightedColorToRT()
+{
+	RENDER_TARGET* lighted = m_RenderTargetManager.GetLightedColorBuffer();
+	if (!lighted || !lighted->Resource) {
+		return;
+	}
+	auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+		lighted->Resource.Get(),
+		D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+		D3D12_RESOURCE_STATE_RENDER_TARGET);
+	m_GraphicsCommandList->ResourceBarrier(1, &barrier);
 }
 
 

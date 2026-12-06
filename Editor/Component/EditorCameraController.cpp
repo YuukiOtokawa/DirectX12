@@ -40,8 +40,8 @@ void EditorCameraController::Update() {
 
 	transform->SetRotation(rot);
 
-	// 2. 移動（WASD + QE）。フレームレートに依らないよう deltaTime を掛ける
-	float step = m_MoveSpeed * EngineCore::Time::GetDeltaTime();
+	// 2. 移動（WASD + QE）。フレームレートに依らないよう UnscaledDeltaTime を掛ける
+	float step = m_MoveSpeed * EngineCore::Time::GetUnscaledDeltaTime();
 	if (EngineCore::Input::Device::GetKey(VK_SHIFT)) {
 		step *= 3.0f; // Fast move speed (Shift + WASD)
 	}

@@ -114,6 +114,9 @@
     <ClCompile Include="Source\Asset\MeshAsset.cpp" />
     <ClCompile Include="Source\Scene\SceneManager.cpp" />
     <ClCompile Include="Source\Scene\SceneSerializer.cpp" />
+    <ClCompile Include="Source\Utility\RenderStats.cpp" />
+    <ClCompile Include="Source\Utility\Profiler.cpp" />
+    <ClCompile Include="Source\Render\GpuProfiler.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Source\Component\Polygon\MeshField.h" />
@@ -168,6 +171,9 @@
     <ClInclude Include="Source\Asset\MeshAsset.h" />
     <ClInclude Include="Source\Scene\SceneManager.h" />
     <ClInclude Include="Source\Scene\SceneSerializer.h" />
+    <ClInclude Include="Source\Utility\RenderStats.h" />
+    <ClInclude Include="Source\Utility\Profiler.h" />
+    <ClInclude Include="Source\Render\GpuProfiler.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ThirdParty\yaml-cpp\yaml-cpp.vcxproj">

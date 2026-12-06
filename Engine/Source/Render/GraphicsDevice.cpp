@@ -26,11 +26,14 @@ namespace EngineCore::Render {
 			hr = CreateDXGIFactory2(flag, IID_PPV_ARGS(&m_Factory));
 			Log::ThrowIfFailed(hr, "CreateDXGIFactory2 failed");
 
-			hr = m_Factory->EnumAdapters(0, (IDXGIAdapter**)m_Adapter.GetAddressOf());
-			Log::ThrowIfFailed(hr, "EnumAdapters failed");
+			ComPtr<IDXGIAdapter1> adapter1;
+			hr = m_Factory->EnumAdapters1(0, &adapter1);
+			Log::ThrowIfFailed(hr, "EnumAdapters1 failed");
 
-			hr = D3D12CreateDevice(m_Adapter.Get(), D3D_FEATURE_LEVEL_11_1, IID_PPV_ARGS(&m_Device));
+			hr = D3D12CreateDevice(adapter1.Get(), D3D_FEATURE_LEVEL_11_1, IID_PPV_ARGS(&m_Device));
 			Log::ThrowIfFailed(hr, "D3D12CreateDevice failed");
+
+			adapter1.As(&m_Adapter);
 		}
 
 		// CommandQueue

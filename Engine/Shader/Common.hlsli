@@ -32,7 +32,7 @@ cbuffer ObjectConstantBuffer : register(b2)
 // フレーム単位の値。RenderManager::DrawGeometryBegin で毎パス書き込む（C++ 側は FRAME_CONSTANT）
 cbuffer FrameConstantBuffer : register(b4)
 {
-    float  Time;            // 起動からの経過秒数（EngineCore::Time::GetTime）
+    float  Time;            // スケール済み累積経過秒数（EngineCore::Time::GetTime、Pause / TimeScale=0 で停止）
     float  DeltaTime;       // 前フレームからの経過秒数（0.25秒で頭打ち）
     uint   FrameIndex;      // Tick した回数
     float  FramePadding;

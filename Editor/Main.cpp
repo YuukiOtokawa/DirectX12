@@ -117,13 +117,6 @@ int APIENTRY wWinMain(  _In_ HINSTANCE hInstance,
 
 
 
-		//フレームカウント初期化
-		DWORD dwExecLastTime;
-		DWORD dwCurrentTime;
-		timeBeginPeriod(1);
-		dwExecLastTime = timeGetTime();
-		dwCurrentTime = 0;
-
 		g_EditorApp->Initialize(g_Window);
 
 		while (true)
@@ -146,21 +139,8 @@ int APIENTRY wWinMain(  _In_ HINSTANCE hInstance,
 			}
 			else
 			{
-				dwCurrentTime = timeGetTime();
-
-				if ((dwCurrentTime - dwExecLastTime) >= (1000 / 60 / 5))
-				{
-					g_EditorApp->Update();
-					g_EditorApp->Draw();
-
-					dwExecLastTime = dwCurrentTime;
-				}
-				else
-				{
-					Sleep(0);
-				}
-
-
+				g_EditorApp->Update();
+				g_EditorApp->Draw();
 			}
 		}
 	}

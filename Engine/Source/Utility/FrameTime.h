@@ -13,13 +13,27 @@ namespace EngineCore::Time {
 	// 1フレームの経過時間の上限（秒）。ブレークポイントで止めた後などに、移動量が飛ばないようにする
 	inline constexpr float MaxDeltaTime = 0.25f;
 
-	// フレームを1つ進める。Engine が呼ぶ
-	ENGINE_API void Tick();
+	enum class TickMode {
+		Normal,
+		PausedNoAdvance,
+		Step
+	};
 
-	// 前フレームからの経過秒数（MaxDeltaTime で頭打ち）。最初のフレームは 0
+	// フレームを1つ進める。Engine が呼ぶ
+	ENGINE_API void Tick(TickMode mode = TickMode::Normal);
+
+	// 前フレームからの経過秒数（MaxDeltaTime で頭打ち・TimeScale 適用済み）。最初のフレームは 0
 	ENGINE_API float GetDeltaTime();
-	// 最初の Tick からの経過秒数（頭打ちしない実時間）
+	// 前フレームからの経過秒数（MaxDeltaTime で頭打ち・TimeScale 未適用）
+	ENGINE_API float GetUnscaledDeltaTime();
+	// スケール済み累積時間（毎フレーム DeltaTime を加算。Pause 中や TimeScale==0 では進まない）
 	ENGINE_API double GetTime();
+	// 最初の Tick からの実経過秒数（頭打ち・スケールなし）
+	ENGINE_API double GetUnscaledTime();
 	// Tick した回数
 	ENGINE_API uint64_t GetFrameCount();
+
+	// タイムスケールを設定する（[0.0f, 10.0f] にクランプ、既定 1.0f）
+	ENGINE_API void SetTimeScale(float scale);
+	ENGINE_API float GetTimeScale();
 }
