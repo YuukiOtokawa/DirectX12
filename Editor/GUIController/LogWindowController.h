@@ -19,10 +19,10 @@ namespace GUIController::Window {
 		void Draw() override;
 
 	private:
-		void DrawToolbar(const EngineCore::Log::Entry* selected);
-		void DrawList();
+		void DrawToolbar(const EngineCore::Log::Entry* selected, bool& filterChanged);
+		void DrawList(bool shouldAutoScroll);
 		void DrawDetail(const EngineCore::Log::Entry& entry);
-		bool IsVisible(EngineCore::Log::Level level) const;
+		bool IsVisible(const EngineCore::Log::Entry& entry) const;
 
 		std::vector<EngineCore::Log::Entry> m_Entries;
 		std::vector<int> m_VisibleIndices;
@@ -31,6 +31,8 @@ namespace GUIController::Window {
 		bool m_ShowInfo = true;
 		bool m_ShowWarning = true;
 		bool m_ShowError = true;
+		bool m_AutoScroll = true;
+		char m_SearchBuffer[256] = {};
 	};
 
 }

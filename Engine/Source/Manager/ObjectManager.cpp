@@ -198,6 +198,12 @@ namespace EngineCore::Manager {
 		}
 	}
 
+	void ObjectManager::UpdateObjectByID(uint64_t id) {
+		if (General::GameObject* object = FindObject(id)) {
+			object->ExecUpdate();
+		}
+	}
+
 	void ObjectManager::LateUpdateObjects() {
 		// UpdateObjects と同じく添字で回す。このフレームに作られたオブジェクトのコンポーネントは
 		// まだ Start していないので、GameObject::LateUpdate が飛ばす

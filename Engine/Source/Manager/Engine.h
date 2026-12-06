@@ -8,6 +8,7 @@
 
 #include "Engine/Source/Manager/Main.h"
 #include "Engine/Source/Render/RenderTargetType.h"
+#include "Engine/Source/Utility/FrameTime.h"
 #include "Engine/Source/Utility/ResourcePath.h"
 #include "Engine/Public/EngineAPI.h"
 
@@ -61,7 +62,8 @@ namespace EngineCore {
 		// 既定の初期シーン（Main.scene.yaml）があれば読み込み、無ければ CreateDefaultScene() にフォールバックする
 		void LoadInitialScene();
 
-		void Update();
+		void Update(Time::TickMode mode = Time::TickMode::Normal);
+		void UpdatePaused(std::optional<std::uint64_t> editorCameraObjectID);
 
 		void BeginFrame();
 		// 1つのカメラで1つのターゲットに、シャドウ込みで描く。camera が nullptr ならターゲットを消去するだけ

@@ -82,4 +82,5 @@ void SpriteRenderer::Draw() {
 	renderManager->SetPipelineState(pipeline);
 
 	renderManager->GetGraphicsCommandList()->DrawInstanced(4, 1, 0, 0);
+	renderManager->RecordDrawCall(4, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 }

@@ -12,6 +12,8 @@
 #include "GameViewWindowController.h"
 #include "SceneViewWindowController.h"
 #include "LogWindowController.h"
+#include "SystemInfoWindowController.h"
+#include "FrameProfilerWindowController.h"
 
 using namespace GUIController::Window;
 using namespace GUIController::Gui;
@@ -23,6 +25,8 @@ void WindowManager::Initialize() {
 	NewWindow<GameViewWindowController>();
 	NewWindow<SceneViewWindowController>();
 	NewWindow<LogWindowController>();
+	NewWindow<SystemInfoWindowController>();
+	NewWindow<FrameProfilerWindowController>();
 }
 
 void WindowManager::Draw() {

@@ -16,6 +16,7 @@ namespace EngineCore::Render {
 
 		unsigned int Allocate();
 		size_t GetAvailableCount() const { return m_Pool.size(); }
+		unsigned int GetPoolCapacity() const { return m_PoolCapacity; }
 		void Free(unsigned int index);
 
 		ID3D12DescriptorHeap* GetHeap() const { return m_Heap.Get(); }
@@ -26,6 +27,7 @@ namespace EngineCore::Render {
 		ComPtr<ID3D12DescriptorHeap>	m_Heap;
 		std::list<unsigned int>		m_Pool;
 		unsigned int					m_DescriptorSize = 0;
+		unsigned int					m_PoolCapacity = 0;
 	};
 
 }

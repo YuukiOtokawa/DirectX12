@@ -2,6 +2,7 @@
 #include "Engine/Source/Component/Component.h"
 #include "Engine/Source/Component/Polygon/MeshRenderer.h"
 #include "RenderManager.h"
+#include "Engine/Source/Utility/Profiler.h"
 #include <algorithm>
 
 namespace EngineCore::RenderSystem {
@@ -57,42 +58,86 @@ namespace EngineCore::RenderSystem {
 		std::sort(forwardTransparentComponents.begin(), forwardTransparentComponents.end(), sortByDrawOrder);
 
 		auto* renderManager = EngineCore::Render::RenderManager::GetInstance();
+		const bool isShadowPass = (renderManager && renderManager->IsShadowPass());
+
+		if (isShadowPass) {
+			PROFILE_CPU_SCOPE("ShadowPass");
+			for (auto* component : deferredOpaqueComponents) {
+				component->Draw();
+			}
+			for (auto* component : forwardOpaqueComponents) {
+				component->Draw();
+			}
+			for (auto* component : forwardTransparentComponents) {
+				component->Draw();
+			}
+			return;
+		}
 
 		// 3. Draw Deferred Opaque pass (G-Buffer targets are already bound by DrawBegin)
-		for (auto* component : deferredOpaqueComponents) {
-			component->Draw();
+		{
+			PROFILE_CPU_SCOPE("GBufferPass");
+			if (renderManager) renderManager->BeginGpuScope("GBufferPass");
+			for (auto* component : deferredOpaqueComponents) {
+				component->Draw();
+			}
+			if (renderManager) renderManager->EndGpuScope();
 		}
 
-		if (renderManager && !renderManager->IsShadowPass()) {
+		if (renderManager) {
 			// 4. Resolve Deferred Lighting (composite G-Buffer to final color target)
-			renderManager->ResolveDeferredLighting();
-
-			// 5. Begin Forward Pass (bind final target RTV and original depth DSV)
-			renderManager->BeginForwardOpaquePass();
+			{
+				PROFILE_CPU_SCOPE("DeferredLighting");
+				renderManager->BeginGpuScope("DeferredLighting");
+				renderManager->ResolveDeferredLighting();
+				renderManager->EndGpuScope();
+			}
 		}
 
-		// 6. Draw Forward pass (Unlit, transparents, etc.)
-		for (auto* component : forwardOpaqueComponents) {
-			component->Draw();
+		// 5-6. Draw Forward Opaque pass
+		{
+			PROFILE_CPU_SCOPE("ForwardOpaque");
+			if (renderManager) {
+				renderManager->BeginGpuScope("ForwardOpaque");
+				renderManager->BeginForwardOpaquePass();
+			}
+			for (auto* component : forwardOpaqueComponents) {
+				component->Draw();
+			}
+			if (renderManager) renderManager->EndGpuScope();
 		}
 
-		if (renderManager && !renderManager->IsShadowPass()) {
-			renderManager->BeginForwardTransparentPass();
-		}
-
-		for (auto* component : forwardTransparentComponents) {
-			component->Draw();
-		}
-
-		if (renderManager && !renderManager->IsShadowPass()) {
-			// Return depth to DEPTH_WRITE (must pair with BeginForwardTransparentPass)
-			renderManager->EndForwardTransparentPass();
+		// 6b. Draw Forward Transparent pass
+		{
+			PROFILE_CPU_SCOPE("ForwardTransparent");
+			if (renderManager) {
+				renderManager->BeginGpuScope("ForwardTransparent");
+				renderManager->BeginForwardTransparentPass();
+			}
+			for (auto* component : forwardTransparentComponents) {
+				component->Draw();
+			}
+			if (renderManager) {
+				// Return depth to DEPTH_WRITE (must pair with BeginForwardTransparentPass)
+				renderManager->EndForwardTransparentPass();
+				renderManager->EndGpuScope();
+			}
 		}
 
 		// 7. Apply Post-Process to the fully composited image (deferred + forward)
-		if (renderManager && !renderManager->IsShadowPass()) {
-			renderManager->ApplyBloom();
-			renderManager->ApplyPostProcess();
+		if (renderManager) {
+			{
+				PROFILE_CPU_SCOPE("Bloom");
+				renderManager->BeginGpuScope("Bloom");
+				renderManager->ApplyBloom();
+				renderManager->EndGpuScope();
+			}
+			{
+				PROFILE_CPU_SCOPE("PostProcess");
+				renderManager->BeginGpuScope("PostProcess");
+				renderManager->ApplyPostProcess();
+				renderManager->EndGpuScope();
+			}
 		}
 	}
 

@@ -1,5 +1,7 @@
 #include "Log.h"
 
+#include "Engine/Source/Utility/FrameTime.h"
+
 #include <cstdio>
 #include <deque>
 #include <mutex>
@@ -44,16 +46,19 @@ namespace EngineCore::Log {
 
 		OutputDebugStringA(("[" + std::string(ToString(level)) + "] " + text + "\n").c_str());
 
+		const uint64_t frameCount = EngineCore::Time::GetFrameCount();
+
 		std::lock_guard<std::mutex> lock(s_Mutex);
 		if (!s_Entries.empty() && s_Entries.back().level == level && s_Entries.back().message == text) {
 			s_Entries.back().time = CurrentTime();
 			s_Entries.back().repeatCount++;
+			s_Entries.back().frameCount = frameCount;
 		}
 		else {
 			if (s_Entries.size() == kMaxEntries) {
 				s_Entries.pop_front();
 			}
-			s_Entries.push_back({ s_NextId++, level, CurrentTime(), std::move(text), 1 });
+			s_Entries.push_back({ s_NextId++, level, CurrentTime(), std::move(text), 1, frameCount });
 		}
 		if (level == Level::Error || level == Level::Fatal) {
 			s_ErrorCount++;

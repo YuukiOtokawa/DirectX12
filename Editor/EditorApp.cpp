@@ -14,6 +14,8 @@
 #include "Engine/Source/Script/ScriptSystem.h"
 #include "Engine/Source/Scene/SceneManager.h"
 #include "Engine/Source/Utility/Log.h"
+#include "Engine/Source/Utility/Profiler.h"
+#include "Engine/Source/Utility/FrameTime.h"
 #include "Engine/Source/Utility/ResourcePath.h"
 #include "Editor/Utility/FilePicker.h"
 #include "ThirdParty/ImGui/Code/imgui.h"
@@ -31,6 +33,11 @@ namespace Editor {
 		EngineCore::Asset::SetMeshImporter(&AssetPipeline::ImportModel);
 		// エディタはリポジトリ内のアセット・シェーダーを直接読む（シェーダーのホットリロードのため）
 		m_Engine.Initialize(hWnd, EngineCore::ResourcePath::Layout::Repository);
+		if (auto* rm = EngineCore::Render::RenderManager::GetInstance()) {
+			rm->SetRenderStatsEnabled(true);
+			rm->SetGpuProfilerEnabled(true);
+		}
+		EngineCore::Profiler::SetEnabled(true);
 		// エディタだけ、スクリプトの無限ループ・長すぎる処理を打ち切る（読み込みより前に有効にする）
 		m_Engine.GetScriptSystem().SetWatchdogEnabled(true);
 		// エディタだけ、Assets/Scripts の .lua を保存したら読み直す
@@ -69,6 +76,9 @@ namespace Editor {
 	}
 
 	void EditorApp::Update() {
+		EngineCore::Profiler::BeginFrame(EngineCore::Time::GetFrameCount() + 1);
+		PROFILE_CPU_SCOPE("Update");
+
 		// DrawToolbar（コマンドリスト記録中）で押された Play / Stop を、フレーム境界（コマンド記録前）で安全に処理する
 		if (m_PendingStopPlay) {
 			m_PendingStopPlay = false;
@@ -79,10 +89,19 @@ namespace Editor {
 		}
 
 		const std::string prevSceneName = m_Engine.GetSceneManager().GetCurrentSceneName();
-		m_Engine.Update();
+		if (m_IsPlaying && m_IsPaused && !m_StepRequested) {
+			m_Engine.UpdatePaused(m_EditorCameraID);
+		} else if (m_IsPlaying && m_IsPaused && m_StepRequested) {
+			m_StepRequested = false;
+			m_Engine.Update(EngineCore::Time::TickMode::Step);
+		} else {
+			m_Engine.Update(EngineCore::Time::TickMode::Normal);
+		}
 		if (m_Engine.GetSceneManager().GetCurrentSceneName() != prevSceneName) {
 			UpdateWindowTitle();
 		}
+
+		m_SystemMonitor.Update();
 	}
 
 	EngineCore::General::Camera* EditorApp::FindEditorCamera() {
@@ -104,35 +123,77 @@ namespace Editor {
 
 	void EditorApp::Draw() {
 		using EngineCore::Render::RenderTargetType;
+		using EngineCore::Render::SceneDebugMode;
 
-		m_Engine.BeginFrame();
-
-		// --- 1. Game View Render Pass ---
-		m_Engine.RenderView(m_Engine.FindGameCamera(m_EditorCameraID), RenderTargetType::GAME_VIEW);
-
-		// --- 2. Scene View Render Pass ---
-		m_Engine.RenderView(FindEditorCamera(), RenderTargetType::SCENE_VIEW);
-
-		// --- 3. ImGui Pass (To Back Buffer) ---
 		auto& renderManager = m_Engine.GetRenderManager();
-		renderManager.SetCurrentTarget(RenderTargetType::BACK_BUFFER);
-		renderManager.DrawGeometryBegin();
+		{
+			PROFILE_CPU_SCOPE("Draw");
 
-		m_ImGuiController.BeginFrame();
+			renderManager.BeginFrameStats();
 
-		// ゲームへの入力は、Game View にフォーカスがあるときだけ（GameViewWindowController が true に戻す）
-		// ここで決めた値が次フレームの Engine::Update で使われる
-		EngineCore::Input::SetEnabled(false);
+			m_Engine.BeginFrame();
+			renderManager.BeginGpuFrame(EngineCore::Time::GetFrameCount());
 
-		DrawToolbar();
+			auto* gameCamera = m_Engine.FindGameCamera(m_EditorCameraID);
+			m_HasActiveGameCamera = (gameCamera != nullptr);
+			auto* editorCamera = FindEditorCamera();
 
-		m_WindowManager.Draw();
-		m_WindowManager.DrawWindows();
+			auto renderGameView = [&]() {
+				PROFILE_CPU_SCOPE("RenderView (GameView)");
+				renderManager.BeginGpuScope("GameView");
+				renderManager.SetSceneDebugMode(SceneDebugMode::Shaded);
+				m_Engine.RenderView(gameCamera, RenderTargetType::GAME_VIEW);
+				renderManager.EndGpuScope();
+			};
 
-		renderManager.DrawEnd();
-		m_ImGuiController.EndFrame();
+			auto renderSceneView = [&]() {
+				PROFILE_CPU_SCOPE("RenderView (SceneView)");
+				renderManager.BeginGpuScope("SceneView");
+				renderManager.SetSceneDebugMode(m_SceneDebugMode);
+				m_Engine.RenderView(editorCamera, RenderTargetType::SCENE_VIEW);
+				renderManager.SetSceneDebugMode(SceneDebugMode::Shaded);
+				renderManager.EndGpuScope();
+			};
 
-		m_Engine.EndFrame();
+			if (m_DebugViewSource == DebugViewSource::GameView) {
+				renderSceneView();
+				renderGameView();
+			} else {
+				renderGameView();
+				renderSceneView();
+			}
+
+			// --- 3. ImGui Pass (To Back Buffer) ---
+			{
+				PROFILE_CPU_SCOPE("ImGui Pass");
+				renderManager.BeginGpuScope("ImGui");
+
+				renderManager.SetCurrentTarget(RenderTargetType::BACK_BUFFER);
+				renderManager.DrawGeometryBegin();
+
+				m_ImGuiController.BeginFrame();
+
+				// ゲームへの入力は、Game View にフォーカスがあるときだけ（GameViewWindowController が true に戻す）
+				// ここで決めた値が次フレームの Engine::Update で使われる
+				EngineCore::Input::SetEnabled(false);
+
+				DrawToolbar();
+
+				m_WindowManager.Draw();
+				m_WindowManager.DrawWindows();
+
+				renderManager.DrawEnd();
+				renderManager.TransitionLightedColorToSRV();
+				m_ImGuiController.EndFrame();
+				renderManager.TransitionLightedColorToRT();
+
+				renderManager.EndGpuScope();
+			}
+
+			m_Engine.EndFrame();
+			renderManager.EndFrameStats();
+		}
+		EngineCore::Profiler::EndFrame();
 	}
 
 	void EditorApp::DrawToolbar() {
@@ -152,13 +213,40 @@ namespace Editor {
 			if (ImGui::Button("Stop")) {
 				m_PendingStopPlay = true;
 			}
+
+			ImGui::SameLine();
+			if (ImGui::Button(m_IsPaused ? "Resume" : "Pause")) {
+				m_IsPaused = !m_IsPaused;
+			}
+
+			ImGui::SameLine();
+			ImGui::BeginDisabled(!m_IsPaused);
+			if (ImGui::Button("Step")) {
+				m_StepRequested = true;
+			}
+			ImGui::EndDisabled();
+
+			ImGui::SameLine();
+			float timeScale = EngineCore::Time::GetTimeScale();
+			ImGui::SetNextItemWidth(60.0f);
+			if (ImGui::DragFloat("Scale", &timeScale, 0.05f, 0.0f, 10.0f, "%.2fx")) {
+				EngineCore::Time::SetTimeScale(timeScale);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("0.25x")) { EngineCore::Time::SetTimeScale(0.25f); }
+			ImGui::SameLine();
+			if (ImGui::Button("0.5x")) { EngineCore::Time::SetTimeScale(0.5f); }
+			ImGui::SameLine();
+			if (ImGui::Button("1.0x")) { EngineCore::Time::SetTimeScale(1.0f); }
+			ImGui::SameLine();
+			if (ImGui::Button("2.0x")) { EngineCore::Time::SetTimeScale(2.0f); }
 		}
 
 		ImGui::SameLine();
 		const std::string& sceneName = m_Engine.GetSceneManager().GetCurrentSceneName();
 		const char* displayName = sceneName.empty() ? "(Unsaved)" : sceneName.c_str();
 		if (m_IsPlaying) {
-			ImGui::TextDisabled("Scene: %s [Playing]", displayName);
+			ImGui::TextDisabled("Scene: %s [%s]", displayName, m_IsPaused ? "Paused" : "Playing");
 		} else {
 			ImGui::TextDisabled("Scene: %s", displayName);
 		}
@@ -199,6 +287,9 @@ namespace Editor {
 		if (!m_IsPlaying) return;
 		m_Engine.GetScriptSystem().SetRunning(false);
 		m_IsPlaying = false;
+		m_IsPaused = false;
+		m_StepRequested = false;
+		EngineCore::Time::SetTimeScale(1.0f);
 
 		auto& sceneManager = m_Engine.GetSceneManager();
 		if (!m_PlaySnapshotYaml.empty()) {

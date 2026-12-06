@@ -16,6 +16,7 @@ namespace EngineCore::Render {
 		Log::ThrowIfFailed(hr, "DescriptorAllocator: CreateDescriptorHeap failed");
 
 		m_DescriptorSize = device->GetDescriptorHandleIncrementSize(type);
+		m_PoolCapacity = poolDescriptorCount;
 
 		for (unsigned int i = 0; i < poolDescriptorCount; i++)
 			m_Pool.push_back(i);
