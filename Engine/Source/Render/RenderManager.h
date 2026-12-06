@@ -189,6 +189,8 @@ namespace EngineCore::Render {
 		// マテリアル用（シェーダーファイル×パス種別×エントリで引き、初回要求時に生成）
 		std::unordered_map<std::string, ComPtr<ID3D12PipelineState>>	m_PipelineCache;
 		std::unordered_map<std::string, ShaderMetadata>					m_ShaderMetadataMap;
+		// シェーダーファイルごとの「影用の入口があるか」。ReloadPipeline で消して調べ直す
+		std::unordered_map<std::string, bool>							m_ShadowEntryCache;
 
 		DeferredReleaseQueue<ComPtr<ID3D12PipelineState>>				m_PendingReleasePSOs;
 
@@ -347,6 +349,9 @@ namespace EngineCore::Render {
 		bool SetPipelineState(ID3D12PipelineState* pipeline);
 		// キャッシュから引き、無ければ生成する。コンパイル失敗時は nullptr（失敗もキャッシュされる）
 		ID3D12PipelineState* GetOrCreatePipeline(const std::string& shaderFile, RenderPassType passType, const char* vsEntry = "vtx", const char* psEntry = "pix", CullMode cullMode = CullMode::Back);
+		// マテリアルのシェーダーに影用の入口（vtxShadow と pixShadow）があれば、シャドウアトラスへ描く PSO を返す。
+		// 入口が無い・コンパイル失敗のときは nullptr（呼び出し側は共通の "Shadow" PSO を使う）
+		ID3D12PipelineState* GetOrCreateShadowPipeline(const std::string& shaderFile);
 		// 再コンパイルし、成功したときだけ同じシェーダーファイルの既存PSOを全て差し替える
 		bool ReloadPipeline(const std::string& shaderFile, RenderPassType passType, CullMode cullMode = CullMode::Back);
 		ComPtr<ID3D12PipelineState> CreatePipeline(const char* ShaderFile, const DXGI_FORMAT* RTVFormats, unsigned int NumRenderTargets, RenderPassType passType = RenderPassType::DeferredOpaque, const char* vsEntry = "vtx", const char* psEntry = "pix", CullMode cullMode = CullMode::Back);
@@ -434,6 +439,8 @@ namespace EngineCore::Render {
 		static std::string MakePipelineKey(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode);
 		// パス種別からRTV構成を決めてPSOを作る（キャッシュには触らない）
 		ComPtr<ID3D12PipelineState> CreatePipelineForPass(const std::string& shaderFile, RenderPassType passType, const char* vsEntry, const char* psEntry, CullMode cullMode);
+		// シェーダーに vtxShadow と pixShadow の両方があるか（製品では事前コンパイル済みの .cso の有無で判断）
+		static bool HasShadowEntry(const std::string& shaderFile);
 
 		BloomSettings m_BloomSettings;
 	};

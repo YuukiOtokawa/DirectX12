@@ -100,7 +100,8 @@ namespace EngineCore::Render {
 		m_LightedColorBuffer = RenderTargetFactory::Create(device, srvAllocator, rtvAllocator, 1920, 1080, DXGI_FORMAT_R16G16B16A16_FLOAT, nullptr, 1, D3D12_RESOURCE_STATE_RENDER_TARGET);
 		m_LightedColorBuffer->Resource->SetName(L"LightedColorBuffer");
 
-        FLOAT clearColor[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+        // R=1（最も奥）でクリアし、何も描かれていない所を影にしない。RenderManager::DrawGeometryBegin のクリア値と揃える
+        FLOAT clearColor[4] = {1.0f, 1.0f, 0.0f, 1.0f};
 		// カスケードアトラス（2x2グリッドに最大4カスケードを敷き詰める）
 		m_ShadowMapBuffer = RenderTargetFactory::Create(device, srvAllocator, rtvAllocator, SHADOW_ATLAS_SIZE, SHADOW_ATLAS_SIZE, DXGI_FORMAT_R16G16B16A16_FLOAT, clearColor);
 		m_ShadowMapBuffer->Resource->SetName(L"ShadowMapBuffer");

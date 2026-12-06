@@ -9,8 +9,10 @@
 #include "dxgiformat.h"
 #include <d3dcompiler.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <numeric>
 #include <random>
 #include <sstream>
@@ -506,7 +508,10 @@ void RenderManager::DrawGeometryBegin() {
         m_GraphicsCommandList->OMSetRenderTargets(
             _countof(renderTargets), renderTargets, false, &depthBufferHandle);
 
-        FLOAT clearColor[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+        // R はライト空間の深度（0..1）。何も描かれていない所は「最も奥（=光が当たる）」にするため 1 でクリアする。
+        // G=1 は Graphics Debug Window で「未書き込み」を見分けるための印（書き込まれた所は G=0）。
+        // RenderTargetManager::InitGBuffers の最適化クリア値と同じ値にすること
+        FLOAT clearColor[4] = {1.0f, 1.0f, 0.0f, 1.0f};
         m_GraphicsCommandList->ClearRenderTargetView(shadowMapBuffer->RTVHandle, clearColor, 0, nullptr);
 
         m_GraphicsCommandList->ClearDepthStencilView(
@@ -2244,6 +2249,62 @@ ID3D12PipelineState* RenderManager::GetOrCreatePipeline(const std::string& shade
 	return pipeline.Get();
 }
 
+bool RenderManager::HasShadowEntry(const std::string& shaderFile)
+{
+	// 製品では .hlsl が無いので、ShaderCompiler.exe がエントリごとに書き出した .cso があるかで判断する
+	if (EngineCore::ResourcePath::GetLayout() == EngineCore::ResourcePath::Layout::Distribution) {
+		std::error_code ec;
+		return std::filesystem::exists(EngineCore::ResourcePath::CompiledShader(shaderFile, "vtxShadow"), ec)
+			&& std::filesystem::exists(EngineCore::ResourcePath::CompiledShader(shaderFile, "pixShadow"), ec);
+	}
+
+	std::ifstream file(shaderFile);
+	if (!file) {
+		return false;
+	}
+
+	// 識別子として現れればよい（コメント内の言及まで厳密には除かない。誤検出してもコンパイル失敗→共通の Shadow PSO に戻るだけ）
+	auto isIdentChar = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+	auto containsWord = [&](const std::string& line, const char* word) {
+		const size_t length = std::char_traits<char>::length(word);
+		for (size_t pos = line.find(word); pos != std::string::npos; pos = line.find(word, pos + 1)) {
+			const bool startOk = pos == 0 || !isIdentChar(line[pos - 1]);
+			const bool endOk = pos + length >= line.size() || !isIdentChar(line[pos + length]);
+			if (startOk && endOk) return true;
+		}
+		return false;
+	};
+
+	bool hasVertex = false;
+	bool hasPixel = false;
+	std::string line;
+	while (std::getline(file, line) && !(hasVertex && hasPixel)) {
+		hasVertex = hasVertex || containsWord(line, "vtxShadow");
+		hasPixel = hasPixel || containsWord(line, "pixShadow");
+	}
+	return hasVertex && hasPixel;
+}
+
+ID3D12PipelineState* RenderManager::GetOrCreateShadowPipeline(const std::string& shaderFile)
+{
+	if (shaderFile.empty()) {
+		return nullptr;
+	}
+
+	auto it = m_ShadowEntryCache.find(shaderFile);
+	if (it == m_ShadowEntryCache.end()) {
+		it = m_ShadowEntryCache.emplace(shaderFile, HasShadowEntry(shaderFile)).first;
+	}
+	if (!it->second) {
+		return nullptr;
+	}
+
+	// シャドウアトラスは R16G16B16A16_FLOAT 1枚・深度テストと書き込みあり・ブレンドなし。
+	// ForwardOpaque の PSO 設定がこれと一致するので、パス種別はそれを使う（エントリ名が違うのでキャッシュのキーは別になる）。
+	// カリングは共通の "Shadow" PSO と同じ Back
+	return GetOrCreatePipeline(shaderFile, RenderPassType::ForwardOpaque, "vtxShadow", "pixShadow", CullMode::Back);
+}
+
 bool RenderManager::ReloadPipeline(const std::string& shaderFile, RenderPassType passType, CullMode cullMode)
 {
 	// 失敗したときは既存PSOを残す（直すまで前の見た目で描き続ける）
@@ -2253,6 +2314,8 @@ bool RenderManager::ReloadPipeline(const std::string& shaderFile, RenderPassType
 	}
 
 	// 同じファイルの他のパス種別・CullMode も古いので捨てる。次の要求時に作り直される
+	// 影用の入口の有無も変わり得るので調べ直す（影用 PSO も下のループで捨てられる）
+	m_ShadowEntryCache.erase(shaderFile);
 	const std::string prefix = shaderFile + "|";
 	for (auto it = m_PipelineCache.begin(); it != m_PipelineCache.end();) {
 		if (it->first.compare(0, prefix.size(), prefix) == 0) {

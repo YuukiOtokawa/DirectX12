@@ -61,7 +61,14 @@ void MeshRenderer::DrawMesh(const DirectX::XMMATRIX& world, bool bindMaterial) {
 
 	// Bind Pipeline State
     if (renderManager->IsShadowPass()) {
-        if (!renderManager->SetPipelineState("Shadow")) return; // シェーダーの失敗中は影を描かない
+        // 頂点シェーダーで形を変えるマテリアル（例: Field.hlsl の高さ）は、影用の入口で同じ形にして描く。
+        // 入口が無いマテリアルは共通の Shadow.hlsl（World をそのまま使う）
+        ID3D12PipelineState* shadowPipeline = renderManager->GetOrCreateShadowPipeline(m_Material.GetShaderFilePath());
+        if (shadowPipeline) {
+            renderManager->SetPipelineState(shadowPipeline);
+        } else if (!renderManager->SetPipelineState("Shadow")) {
+            return; // シェーダーの失敗中は影を描かない
+        }
     } else {
 		// シェーダーファイル×パス種別×CullModeでPSOを引く（初回のみコンパイル）。未設定なら Geometry
 		const std::string& shaderFile = m_Material.GetShaderFilePath();

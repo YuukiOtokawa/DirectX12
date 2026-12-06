@@ -42,6 +42,40 @@ PS_INPUT vtx(VS_INPUT input)
     return output;
 }
 
+// シャドウパス用の入口。MeshRenderer は vtxShadow / pixShadow があると共通の Shadow.hlsl の代わりにこれを使う。
+// vtx と同じ高さを付けないと、影の上では平らな板になり、板より低い所がまるごと影になる
+PS_INPUT vtxShadow(VS_INPUT input)
+{
+    PS_INPUT output;
+
+    input.Position.y = GetHeight(input.Position.xz, 5); // vtx と同じ式・同じオクターブ数にすること
+
+    // シャドウマップはライト視点で描く（Shadow.hlsl と同じ）
+    float4 worldPosition = mul(float4(input.Position, 1.0f), World);
+    output.Position = mul(worldPosition, LightView);
+    output.Position = mul(output.Position, LightProjection);
+
+    // ライト空間のクリップ座標をそのまま渡し、PS側でwで割ってNDC深度にする
+    output.WorldPosition = output.Position;
+
+    output.Normal = mul(float4(input.Normal, 0.0f), World);
+    output.TexCoord = input.TexCoord;
+    output.Color = input.Color;
+
+    return output;
+}
+
+PS_OUTPUT pixShadow(PS_INPUT input)
+{
+    PS_OUTPUT output;
+
+    // NDC深度(0..1)。Directional(ortho)ならw=1なのでzがそのまま線形深度
+    float depth = input.WorldPosition.z / input.WorldPosition.w;
+    output.Color = float4(depth, 0.0, 0.0, 1.0);
+
+    return output;
+}
+
 PS_OUTPUT_GEOMETRY pix(PS_INPUT input)
 {
     PS_OUTPUT_GEOMETRY output;
