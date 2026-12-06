@@ -10,6 +10,7 @@
 #include "ThirdParty/ImGuizmo/ImGuizmo.h"
 
 #include "RenderManager.h"
+#include "Editor/GUIController/UiThemeManager.h"
 #include "Engine/Source/Utility/ResourcePath.h"
 #include "Editor/Utility/FileOperations.h"
 
@@ -163,14 +164,6 @@ void ImGuiController::Initialize(HWND hWnd) {
     // フローティング状態の Scene View 内でギズモ等を左ドラッグした際にウィンドウ自体が動かないようにする
     io.ConfigWindowsMoveFromTitleBarOnly = true;
 
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.ItemSpacing.y = 8.0f;
-	style.WindowPadding = ImVec2(1.0f, 1.0f);
-    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
-        style.WindowRounding = 0.0f;
-        style.Colors[ImGuiCol_WindowBg].w = 1.0f;
-    }
-
     ImGui_ImplWin32_Init(hWnd);
 
     // テキスト入力欄外でのキー横取りを防ぐため、IME の有効/無効と候補位置の同期を差し替える
@@ -218,6 +211,9 @@ void ImGuiController::Initialize(HWND hWnd) {
 }
 
 void ImGuiController::BeginFrame(bool drawDockspace) {
+    if (m_ThemeManager) {
+        m_ThemeManager->ProcessPendingFontReload();
+    }
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();

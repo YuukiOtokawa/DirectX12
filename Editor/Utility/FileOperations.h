@@ -14,6 +14,9 @@ namespace Editor::FileOperations {
     // Windows のゴミ箱へ移動する（SHFileOperationW + FO_DELETE + FOF_ALLOWUNDO）
     bool MoveToRecycleBin(const std::filesystem::path& path, std::string* outError = nullptr);
 
+    // UTF-8 テキストを一時ファイル経由でアトミックに書き出す
+    bool WriteTextFileUtf8(const std::filesystem::path& filePath, const std::string& content, std::string* outError = nullptr);
+
     // ファイル名・フォルダ名の妥当性検証
     // 空文字、"."/".."、末尾スペース/ドット、禁止文字 \/:*?"<>|、制御文字、予約デバイス名（CON 等）を拒否
     bool ValidateFileName(const std::string& name, std::string* outError = nullptr);

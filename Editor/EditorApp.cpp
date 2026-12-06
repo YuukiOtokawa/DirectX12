@@ -12,6 +12,7 @@
 #include "Editor/GUIController/HierarchyWindowController.h"
 #include "Editor/GUIController/LogWindowController.h"
 #include "Editor/GUIController/InspectorWindowController.h"
+#include "Editor/GUIController/StyleEditorWindowController.h"
 #include "Engine/Source/Component/Camera/Camera.h"
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "Editor/Component/EditorCameraController.h"
@@ -62,7 +63,12 @@ namespace Editor {
 	void EditorApp::Initialize(HWND hWnd) {
 		m_WindowHandle = hWnd;
 		m_ImGuiController.Initialize(hWnd);
+		m_UiThemeManager.Initialize();
+		m_ImGuiController.SetThemeManager(&m_UiThemeManager);
 		m_WindowManager.Initialize();
+		if (auto* w = m_WindowManager.FindWindow<GUIController::Window::StyleEditorWindowController>()) {
+			w->Setup(&m_UiThemeManager, m_WindowHandle);
+		}
 
 		GUIController::Gui::DefaultDockLabels dockLabels;
 		if (auto* w = m_WindowManager.FindWindow<GUIController::Window::SceneViewWindowController>()) dockLabels.sceneView = w->GetWindowLabel();
@@ -538,6 +544,7 @@ namespace Editor {
 		EnableMenuItem(hMenu, ID_FILE_SWITCHPROJECT, flags);
 		EnableMenuItem(hMenu, ID_WINDOW_NEWWINDOW, flags);
 		EnableMenuItem(hMenu, ID_WINDOW_RESETLAYOUT, flags);
+		EnableMenuItem(hMenu, ID_WINDOW_STYLECUSTOMIZER, flags);
 		DrawMenuBar(m_WindowHandle);
 	}
 
@@ -963,6 +970,17 @@ namespace Editor {
 			break;
 		case ID_WINDOW_RESETLAYOUT:
 			HandleResetLayout();
+			break;
+		case ID_WINDOW_STYLECUSTOMIZER:
+			if (m_AppMode == AppMode::Editor) {
+				if (auto* w = m_WindowManager.FindWindow<GUIController::Window::StyleEditorWindowController>()) {
+					bool* isActive = w->GetIsActive();
+					*isActive = !(*isActive);
+					if (*isActive) {
+						w->RequestFocus();
+					}
+				}
+			}
 			break;
 		case ID_FILE_NEWSCENE:
 			HandleNewScene();

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <fstream>
 #include <sstream>
 #include <string_view>
 
@@ -109,6 +110,47 @@ namespace Editor::FileOperations {
         const int opResult = SHFileOperationW(&fileOp);
         if (opResult != 0 || fileOp.fAnyOperationsAborted) {
             SetError(outError, "Failed to move target to Recycle Bin (code: " + std::to_string(opResult) + ").");
+            return false;
+        }
+        return true;
+    }
+
+    bool WriteTextFileUtf8(const std::filesystem::path& filePath, const std::string& content, std::string* outError) {
+        if (!filePath.parent_path().empty()) {
+            std::error_code dirEc;
+            std::filesystem::create_directories(filePath.parent_path(), dirEc);
+            if (dirEc) {
+                SetError(outError, "Failed to create parent directory: " + PathToUtf8(filePath.parent_path()));
+                return false;
+            }
+        }
+
+        std::filesystem::path tmpPath = filePath;
+        tmpPath += L".tmp";
+
+        {
+            std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
+            if (!ofs.is_open()) {
+                SetError(outError, "Failed to open temporary file for writing: " + PathToUtf8(tmpPath));
+                return false;
+            }
+            ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
+            ofs.flush();
+            if (!ofs.good()) {
+                ofs.close();
+                std::error_code rmEc;
+                std::filesystem::remove(tmpPath, rmEc);
+                SetError(outError, "Failed to write file: " + PathToUtf8(filePath));
+                return false;
+            }
+        }
+
+        std::error_code ec;
+        std::filesystem::rename(tmpPath, filePath, ec);
+        if (ec) {
+            std::error_code rmEc;
+            std::filesystem::remove(tmpPath, rmEc);
+            SetError(outError, "Failed to replace target file: " + PathToUtf8(filePath));
             return false;
         }
         return true;

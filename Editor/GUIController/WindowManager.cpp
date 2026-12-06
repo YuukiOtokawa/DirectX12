@@ -15,6 +15,7 @@
 #include "SystemInfoWindowController.h"
 #include "FrameProfilerWindowController.h"
 #include "ProjectWindowController.h"
+#include "StyleEditorWindowController.h"
 
 using namespace GUIController::Window;
 using namespace GUIController::Gui;
@@ -29,6 +30,7 @@ void WindowManager::Initialize() {
 	NewWindow<SystemInfoWindowController>();
 	NewWindow<FrameProfilerWindowController>();
 	NewWindow<ProjectWindowController>();
+	NewWindow<StyleEditorWindowController>();
 }
 
 void WindowManager::Draw() {

@@ -5,6 +5,10 @@
 
 #include "ThirdParty/ImGui/Code/imgui.h"
 
+namespace Editor {
+	class UiThemeManager;
+}
+
 namespace GUIController::Gui {
 
 		struct DefaultDockLabels {
@@ -21,6 +25,7 @@ namespace GUIController::Gui {
 			ImGuiID m_DockspaceID = 0;
 			bool m_PendingBuildDefaultLayout = false;
 			DefaultDockLabels m_DefaultDockLabels;
+			Editor::UiThemeManager* m_ThemeManager = nullptr;
 
 			void DrawDockspace();
 			void BuildDefaultDockLayout();
@@ -34,6 +39,7 @@ namespace GUIController::Gui {
 			void Finalize();
 
 			void SetDefaultDockLabels(const DefaultDockLabels& labels) { m_DefaultDockLabels = labels; }
+			void SetThemeManager(Editor::UiThemeManager* themeManager) { m_ThemeManager = themeManager; }
 			void ApplyProjectLayout(const std::filesystem::path& projectSettingsDir);
 			void SaveLayoutToCurrentProject(const std::filesystem::path& projectSettingsDir);
 			void SaveLayoutIfWanted(const std::filesystem::path& projectSettingsDir);

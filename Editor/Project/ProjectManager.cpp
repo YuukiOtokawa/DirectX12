@@ -77,38 +77,6 @@ namespace Editor {
             return std::string(buffer);
         }
 
-        bool WriteTextFileUtf8(const std::filesystem::path& filePath, const std::string& content, std::string* outError) {
-            std::filesystem::path tmpPath = filePath;
-            tmpPath += L".tmp";
-
-            {
-                std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
-                if (!ofs.is_open()) {
-                    SetError(outError, "Failed to open temporary file for writing: " + FileOperations::PathToUtf8(tmpPath));
-                    return false;
-                }
-                ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
-                ofs.flush();
-                if (!ofs.good()) {
-                    ofs.close();
-                    std::error_code rmEc;
-                    std::filesystem::remove(tmpPath, rmEc);
-                    SetError(outError, "Failed to write file: " + FileOperations::PathToUtf8(filePath));
-                    return false;
-                }
-            }
-
-            std::error_code ec;
-            std::filesystem::rename(tmpPath, filePath, ec);
-            if (ec) {
-                std::error_code rmEc;
-                std::filesystem::remove(tmpPath, rmEc);
-                SetError(outError, "Failed to replace target file: " + FileOperations::PathToUtf8(filePath));
-                return false;
-            }
-            return true;
-        }
-
         std::string BuildLuarcJson(const std::string& engineRootUtf8) {
             std::filesystem::path scriptTypesPath = FileOperations::PathFromUtf8(engineRootUtf8) / "Engine" / "ScriptTypes";
             std::error_code ec;
@@ -276,12 +244,12 @@ namespace Editor {
         if (engineRoot.empty()) {
             engineRoot = ResolveEngineRoot();
         }
-        if (!WriteTextFileUtf8(projectRoot / ".luarc.json", BuildLuarcJson(engineRoot), outError)) {
+        if (!FileOperations::WriteTextFileUtf8(projectRoot / ".luarc.json", BuildLuarcJson(engineRoot), outError)) {
             rollbackCreated();
             return false;
         }
 
-        if (!WriteTextFileUtf8(
+        if (!FileOperations::WriteTextFileUtf8(
                 projectRoot / "Assets" / "Scenes" / "Main.scene.yaml",
                 FileOperations::BuildDefaultSceneYaml("Main"),
                 outError)) {
@@ -364,7 +332,7 @@ namespace Editor {
 
             std::string yamlText = out.c_str();
             yamlText.push_back('\n');
-            return WriteTextFileUtf8(GetProjectConfigFilePath(projectRoot), yamlText, outError);
+            return FileOperations::WriteTextFileUtf8(GetProjectConfigFilePath(projectRoot), yamlText, outError);
         } catch (const YAML::Exception& e) {
             SetError(outError, std::string("YAML error while writing project config: ") + e.what());
             return false;
@@ -462,7 +430,7 @@ namespace Editor {
 
             std::string yamlText = out.c_str();
             yamlText.push_back('\n');
-            return WriteTextFileUtf8(recentPath, yamlText, outError);
+            return FileOperations::WriteTextFileUtf8(recentPath, yamlText, outError);
         } catch (const YAML::Exception& e) {
             SetError(outError, std::string("YAML error while writing recent projects: ") + e.what());
             return false;

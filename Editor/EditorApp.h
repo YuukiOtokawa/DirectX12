@@ -9,6 +9,7 @@
 #include "Engine/Source/Manager/Engine.h"
 #include "Engine/Source/Render/RenderManager.h"
 #include "Editor/GUIController/ImGuiController.h"
+#include "Editor/GUIController/UiThemeManager.h"
 #include "Editor/GUIController/WindowManager.h"
 #include "Editor/GUIController/ProjectHubView.h"
 #include "Editor/Project/ProjectManager.h"
@@ -57,6 +58,7 @@ namespace Editor {
 		EngineCore::Engine m_Engine;
 
 		GUIController::Gui::ImGuiController m_ImGuiController;
+		UiThemeManager m_UiThemeManager;
 		GUIController::Window::WindowManager m_WindowManager;
 		GUIController::Window::ProjectWindowController* m_ProjectWindow = nullptr;
 		SystemMonitor m_SystemMonitor;
