@@ -363,6 +363,25 @@ void RenderManager::Init(HWND hWnd)
 		m_PipelineState["BloomComposite"] = CreatePipeline(bloomShader.c_str(), RTVFormats, _countof(RTVFormats), RenderPassType::PostProcess, "vtx", "pixComposite");
 	}
 
+	// SkyCloud : 空の雲層の事前ノイズ生成（RGBA8）＋半解像度レイマーチ（MRT: RGBA16F + RG32F）＋時間蓄積＋合成
+	{
+		DXGI_FORMAT noiseFormats[] = { DXGI_FORMAT_R8G8B8A8_UNORM };
+		const std::string noiseShader = EngineCore::ResourcePath::Shader("SkyCloudNoise.hlsl");
+		m_PipelineState["SkyCloudNoiseShape"]   = CreatePipeline(noiseShader.c_str(), noiseFormats, _countof(noiseFormats), RenderPassType::PostProcess, "vtx", "pixShape");
+		m_PipelineState["SkyCloudNoiseDetail"]  = CreatePipeline(noiseShader.c_str(), noiseFormats, _countof(noiseFormats), RenderPassType::PostProcess, "vtx", "pixDetail");
+		m_PipelineState["SkyCloudNoiseWeather"] = CreatePipeline(noiseShader.c_str(), noiseFormats, _countof(noiseFormats), RenderPassType::PostProcess, "vtx", "pixWeather");
+
+		DXGI_FORMAT raymarchFormats[] = { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32_FLOAT };
+		const std::string cloudShader = EngineCore::ResourcePath::Shader("SkyCloud.hlsl");
+		m_PipelineState["SkyCloudRaymarch"] = CreatePipeline(cloudShader.c_str(), raymarchFormats, _countof(raymarchFormats), RenderPassType::PostProcess, "vtx", "pix");
+
+		DXGI_FORMAT hdrFormats[] = { DXGI_FORMAT_R16G16B16A16_FLOAT };
+		const std::string temporalShader  = EngineCore::ResourcePath::Shader("SkyCloudTemporal.hlsl");
+		const std::string compositeShader = EngineCore::ResourcePath::Shader("SkyCloudComposite.hlsl");
+		m_PipelineState["SkyCloudTemporal"]  = CreatePipeline(temporalShader.c_str(),  hdrFormats, _countof(hdrFormats), RenderPassType::PostProcess, "vtx", "pix");
+		m_PipelineState["SkyCloudComposite"] = CreatePipeline(compositeShader.c_str(), hdrFormats, _countof(hdrFormats), RenderPassType::PostProcess, "vtx", "pix");
+	}
+
 	// 製品はログウィンドウがなく、GameView をこの PSO でしか表示できない。作れなければ何も映らないので終了する
 	if (EngineCore::ResourcePath::GetLayout() == EngineCore::ResourcePath::Layout::Distribution && !m_PipelineState["ScreenToBackBuffer"]) {
 		throw std::runtime_error("Failed to create the ScreenToBackBuffer pipeline (Screen.hlsl)");
@@ -1684,6 +1703,28 @@ void RenderManager::CreateShaderResourceViewAt(unsigned int index, ID3D12Resourc
 	m_Device->CreateShaderResourceView(Resource, &srvDesc, handle);
 }
 
+// 指定indexに3DテクスチャのSRVを作る（space1 の 3D ノイズスロット用）
+void RenderManager::CreateShaderResourceView3DAt(unsigned int index, ID3D12Resource* Resource)
+{
+	if (!Resource) return;
+
+	D3D12_CPU_DESCRIPTOR_HANDLE handle = m_SRVAllocator.GetHeap()->GetCPUDescriptorHandleForHeapStart();
+	unsigned int size = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+	handle.ptr += size * index;
+
+	D3D12_RESOURCE_DESC resDesc = Resource->GetDesc();
+
+	D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+	srvDesc.Format = resDesc.Format;
+	srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+	srvDesc.Texture3D.MipLevels = resDesc.MipLevels;
+	srvDesc.Texture3D.MostDetailedMip = 0;
+	srvDesc.Texture3D.ResourceMinLODClamp = 0.0f;
+
+	m_Device->CreateShaderResourceView(Resource, &srvDesc, handle);
+}
+
 // 連続8枠を確保し、全スロットをダミーSRVで初期化。先頭indexを返す
 unsigned int RenderManager::AllocateMaterialTextureBlock()
 {
@@ -2349,6 +2390,431 @@ RENDER_TARGET::~RENDER_TARGET()
 	if (auto* renderManager = RenderManager::GetInstance()) {
 		if (SRVIndex != INVALID_DESCRIPTOR_INDEX) renderManager->ReleaseShaderResourceView(SRVIndex);
 		if (RTVIndex != INVALID_DESCRIPTOR_INDEX) renderManager->ReleaseRenderTargetView(RTVIndex);
+	}
+}
+
+//==================================================
+// Sky Clouds (空の雲層)
+//==================================================
+
+namespace {
+
+	// SkyCloudCommon.hlsli の cbuffer SkyCloudConstantBuffer (b3) と一致する 256 バイト構造体
+	struct SkyCloudConstants {
+		DirectX::XMFLOAT4X4 PrevViewProjection;
+		float CloudLayerParams[4];      // x: PlanetRadius, y: CloudBottom, z: CloudTop, w: MaxDistance
+		float CloudShapeParams[4];      // x: Coverage, y: CloudTypeBias, z: Density, w: DetailErosion
+		float CloudScaleParams[4];      // x: ShapeScale, y: DetailScale, z: WeatherScale, w: WindSkew
+		float CloudWindParams[4];       // xy: WindDirXZ, z: WindSpeed, w: EvolveSpeed
+		float CloudPhaseParams[4];      // x: ForwardG, y: BackG, z: PhaseBlend, w: SunIntensity
+		float CloudScatterParams[4];    // x: MultiScatter, y: Powder, z: CirrusIntensity, w: BaseHeightVar
+		float CloudAmbientTop[4];       // rgb: AmbientTop, w: AnvilAmount
+		float CloudAmbientBottom[4];    // rgb: AmbientBottom, w: SkyBgIntensity
+		float CloudHazeParams[4];       // rgb: HazeColor, w: HazeDistance
+		float CloudMarchParams[4];      // x: MaxSteps, y: LightSteps, z: TemporalBlend, w: HistoryValid
+		float CloudResolutionParams[4]; // xy: HalfTexelSize, zw: JitterUVOffset
+		float CloudMiscParams[4];       // x: DebugView, y: NoiseSliceZ, z: NoisePeriod, w: RespectGBufferOnly
+	};
+	static_assert(sizeof(SkyCloudConstants) == 256, "SkyCloudConstants size must be 256 bytes");
+
+	float HaltonSequence(unsigned int index, unsigned int base)
+	{
+		float result = 0.0f;
+		float f = 1.0f / static_cast<float>(base);
+		unsigned int i = index;
+		while (i > 0) {
+			result += f * static_cast<float>(i % base);
+			i /= base;
+			f /= static_cast<float>(base);
+		}
+		return result;
+	}
+
+}
+
+void RenderManager::SetViewCamera(const CAMERA_CONSTANT& camera)
+{
+	RENDER_TARGET_TYPE current = m_RenderTargetManager.GetCurrentTarget();
+	if (current == RENDER_TARGET_TYPE::GAME_VIEW) {
+		m_ViewCamera[0] = camera;
+		m_HasViewCamera[0] = true;
+	}
+	else if (current == RENDER_TARGET_TYPE::SCENE_VIEW) {
+		m_ViewCamera[1] = camera;
+		m_HasViewCamera[1] = true;
+	}
+}
+
+void RenderManager::EnsureSkyCloudResources()
+{
+	if (m_SkyCloudResourcesCreated) {
+		return;
+	}
+
+	EnsureMaterialTextureSetup();
+
+	if (m_SkyCloudTextureBlock == Types::INVALID_DESCRIPTOR_INDEX) {
+		m_SkyCloudTextureBlock = AllocateMaterialTextureBlock();
+		if (m_SkyCloudTextureBlock == Types::INVALID_DESCRIPTOR_INDEX) {
+			return;
+		}
+	}
+
+	auto createTex3D = [this](unsigned int size) -> std::unique_ptr<TEXTURE> {
+		auto tex = std::make_unique<TEXTURE>();
+		auto heapProp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension          = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+		desc.Alignment          = 0;
+		desc.Width              = size;
+		desc.Height             = size;
+		desc.DepthOrArraySize   = static_cast<UINT16>(size);
+		desc.MipLevels          = 1;
+		desc.Format             = DXGI_FORMAT_R8G8B8A8_UNORM;
+		desc.SampleDesc.Count   = 1;
+		desc.SampleDesc.Quality = 0;
+		desc.Layout             = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+		desc.Flags              = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+
+		HRESULT hr = m_Device->CreateCommittedResource(
+			&heapProp,
+			D3D12_HEAP_FLAG_NONE,
+			&desc,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+			nullptr,
+			IID_PPV_ARGS(&tex->Resource));
+		Log::ThrowIfFailed(hr, "CreateCommittedResource for SkyCloud 3D texture failed");
+		tex->SRVIndex = Types::INVALID_DESCRIPTOR_INDEX;
+		return tex;
+	};
+
+	m_CloudShapeTex3D  = createTex3D(128);
+	m_CloudDetailTex3D = createTex3D(32);
+
+	const FLOAT clearZero[4]  = { 0.0f, 0.0f, 0.0f, 1.0f };
+	m_CloudWeatherMap  = CreateRenderTarget(512, 512, DXGI_FORMAT_R8G8B8A8_UNORM, clearZero);
+	m_CloudColorBuffer = CreateRenderTarget(960, 540, DXGI_FORMAT_R16G16B16A16_FLOAT, clearZero);
+	m_CloudDistBuffer  = CreateRenderTarget(960, 540, DXGI_FORMAT_R32G32_FLOAT, clearZero);
+
+	for (int t = 0; t < 2; ++t) {
+		for (int p = 0; p < 2; ++p) {
+			m_CloudHistoryBuffer[t][p] = CreateRenderTarget(960, 540, DXGI_FORMAT_R16G16B16A16_FLOAT, clearZero);
+		}
+		m_CloudHistoryPingPong[t] = 0;
+		m_CloudHistoryValid[t]    = false;
+	}
+
+	// space1 ブロックの各スロット（t0..t4）へ SRV を書き込む
+	CreateShaderResourceView3DAt(m_SkyCloudTextureBlock + 0, m_CloudShapeTex3D->Resource.Get());
+	CreateShaderResourceView3DAt(m_SkyCloudTextureBlock + 1, m_CloudDetailTex3D->Resource.Get());
+	CreateShaderResourceViewAt(m_SkyCloudTextureBlock + 2, m_CloudWeatherMap->Resource.Get());
+	CreateShaderResourceViewAt(m_SkyCloudTextureBlock + 3, m_CloudDistBuffer->Resource.Get());
+	CreateShaderResourceViewAt(m_SkyCloudTextureBlock + 4, m_CloudColorBuffer->Resource.Get());
+
+	m_SkyCloudResourcesCreated = true;
+	m_SkyCloudNoiseReady       = false;
+}
+
+void RenderManager::GenerateSkyCloudNoise()
+{
+	if (!m_SkyCloudResourcesCreated) {
+		return;
+	}
+
+	// 128 + 32 = 160 スライス分の RTV を一時ヒープに作り、GPU 完了まで DeferRelease で保持する
+	constexpr unsigned int kShapeSlices  = 128;
+	constexpr unsigned int kDetailSlices = 32;
+	constexpr unsigned int kTotalRTVs    = kShapeSlices + kDetailSlices;
+
+	D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+	heapDesc.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+	heapDesc.NumDescriptors = kTotalRTVs;
+	heapDesc.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+
+	auto tempHeapHolder = std::make_shared<ComPtr<ID3D12DescriptorHeap>>();
+	HRESULT hr = m_Device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&(*tempHeapHolder)));
+	if (FAILED(hr)) {
+		Log::Write(Log::Level::Error, "Failed to create temporary RTV heap for SkyCloud noise");
+		return;
+	}
+	DeferRelease(tempHeapHolder);
+
+	const unsigned int rtvStride = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+	D3D12_CPU_DESCRIPTOR_HANDLE rtvBase = (*tempHeapHolder)->GetCPUDescriptorHandleForHeapStart();
+
+	auto renderVolumeSlices = [&](ID3D12Resource* volumeRes, unsigned int size, unsigned int rtvOffset, const char* psoName, float basePeriod) {
+		auto toRT = CD3DX12_RESOURCE_BARRIER::Transition(
+			volumeRes,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+			D3D12_RESOURCE_STATE_RENDER_TARGET);
+		m_GraphicsCommandList->ResourceBarrier(1, &toRT);
+
+		D3D12_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(size), static_cast<float>(size), 0.0f, 1.0f };
+		D3D12_RECT     sc{ 0, 0, static_cast<LONG>(size), static_cast<LONG>(size) };
+		m_GraphicsCommandList->RSSetViewports(1, &vp);
+		m_GraphicsCommandList->RSSetScissorRects(1, &sc);
+
+		if (SetPipelineState(psoName)) {
+			SkyCloudConstants cb{};
+			cb.CloudMiscParams[2] = basePeriod;
+
+			for (unsigned int z = 0; z < size; ++z) {
+				D3D12_CPU_DESCRIPTOR_HANDLE sliceRTV = rtvBase;
+				sliceRTV.ptr += static_cast<SIZE_T>(rtvOffset + z) * rtvStride;
+
+				D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+				rtvDesc.Format                = DXGI_FORMAT_R8G8B8A8_UNORM;
+				rtvDesc.ViewDimension         = D3D12_RTV_DIMENSION_TEXTURE3D;
+				rtvDesc.Texture3D.MipSlice    = 0;
+				rtvDesc.Texture3D.FirstWSlice = z;
+				rtvDesc.Texture3D.WSize       = 1;
+				m_Device->CreateRenderTargetView(volumeRes, &rtvDesc, sliceRTV);
+
+				m_GraphicsCommandList->OMSetRenderTargets(1, &sliceRTV, TRUE, nullptr);
+				cb.CloudMiscParams[1] = (static_cast<float>(z) + 0.5f) / static_cast<float>(size);
+				SetConstant(CONSTANT_TYPE::SUBSET, &cb, sizeof(cb));
+				DrawScreen();
+			}
+		}
+
+		auto toSRV = CD3DX12_RESOURCE_BARRIER::Transition(
+			volumeRes,
+			D3D12_RESOURCE_STATE_RENDER_TARGET,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		m_GraphicsCommandList->ResourceBarrier(1, &toSRV);
+	};
+
+	renderVolumeSlices(m_CloudShapeTex3D->Resource.Get(),  kShapeSlices,  0,            "SkyCloudNoiseShape",  4.0f);
+	renderVolumeSlices(m_CloudDetailTex3D->Resource.Get(), kDetailSlices, kShapeSlices, "SkyCloudNoiseDetail", 4.0f);
+
+	// 2D Weather Map (512x512)
+	SkyCloudConstants weatherCB{};
+	weatherCB.CloudMiscParams[2] = 4.0f;
+	DrawFullScreenPass("SkyCloudNoiseWeather", nullptr, nullptr, m_CloudWeatherMap.get(), &weatherCB, sizeof(weatherCB));
+
+	m_SkyCloudNoiseReady     = true;
+	m_CloudHistoryValid[0]   = false;
+	m_CloudHistoryValid[1]   = false;
+}
+
+void RenderManager::RenderSkyClouds()
+{
+	RENDER_TARGET_TYPE currentTarget = m_RenderTargetManager.GetCurrentTarget();
+	if (currentTarget == RENDER_TARGET_TYPE::BACK_BUFFER || currentTarget == RENDER_TARGET_TYPE::SHADOW_BUFFER) {
+		return;
+	}
+	if (!m_SkyCloudSettings.Enabled) {
+		return;
+	}
+
+	for (const char* psoName : { "SkyCloudNoiseShape", "SkyCloudNoiseDetail", "SkyCloudNoiseWeather", "SkyCloudRaymarch", "SkyCloudTemporal", "SkyCloudComposite" }) {
+		auto it = m_PipelineState.find(psoName);
+		if (it == m_PipelineState.end() || !it->second) {
+			return;
+		}
+	}
+
+	EnsureSkyCloudResources();
+	if (!m_SkyCloudResourcesCreated || m_SkyCloudTextureBlock == Types::INVALID_DESCRIPTOR_INDEX) {
+		return;
+	}
+	if (!m_SkyCloudNoiseReady) {
+		GenerateSkyCloudNoise();
+	}
+
+	const unsigned int targetIdx = (currentTarget == RENDER_TARGET_TYPE::SCENE_VIEW) ? 1u : 0u;
+	if (!m_HasViewCamera[targetIdx]) {
+		return;
+	}
+
+	// SpriteRenderer 等が ForwardOpaque で b1 (CAMERA) を 2D 直交行列に上書きしている場合があるため、3D カメラを復元する
+	const CAMERA_CONSTANT& cam = m_ViewCamera[targetIdx];
+	SetConstant(CONSTANT_TYPE::CAMERA, &cam, sizeof(cam));
+
+	// 今フレームの View * Projection（HLSL 側と同様に転置済み形式で保持）
+	using namespace DirectX;
+	XMMATRIX viewMat = XMMatrixTranspose(XMLoadFloat4x4(&cam.View));
+	XMMATRIX projMat = XMMatrixTranspose(XMLoadFloat4x4(&cam.Projection));
+	XMFLOAT4X4 currViewProj{};
+	XMStoreFloat4x4(&currViewProj, XMMatrixTranspose(XMMatrixMultiply(viewMat, projMat)));
+
+	// サブピクセルジッター（時間蓄積が有効なときのみ Halton(2,3) で ±0.5 フル解像度画素ぶん揺らす）
+	const unsigned int frameIdx = static_cast<unsigned int>(Time::GetFrameCount()) % 16u;
+	const bool useTemporal = (m_SkyCloudSettings.TemporalBlend > 0.001f);
+	const float jitterX = useTemporal ? ((HaltonSequence(frameIdx + 1u, 2u) - 0.5f) / 1920.0f) : 0.0f;
+	const float jitterY = useTemporal ? ((HaltonSequence(frameIdx + 1u, 3u) - 0.5f) / 1080.0f) : 0.0f;
+
+	const float windRad = XMConvertToRadians(m_SkyCloudSettings.WindDirectionDeg);
+	const float windDirX = std::cos(windRad);
+	const float windDirZ = std::sin(windRad);
+
+	SkyCloudConstants cb{};
+	cb.PrevViewProjection = m_CloudHistoryValid[targetIdx] ? m_PrevViewProj[targetIdx] : currViewProj;
+
+	cb.CloudLayerParams[0] = m_SkyCloudSettings.PlanetRadius;
+	cb.CloudLayerParams[1] = m_SkyCloudSettings.CloudBottom;
+	cb.CloudLayerParams[2] = m_SkyCloudSettings.CloudTop;
+	cb.CloudLayerParams[3] = m_SkyCloudSettings.MaxDistance;
+
+	cb.CloudShapeParams[0] = m_SkyCloudSettings.Coverage;
+	cb.CloudShapeParams[1] = m_SkyCloudSettings.CloudTypeBias;
+	cb.CloudShapeParams[2] = m_SkyCloudSettings.Density;
+	cb.CloudShapeParams[3] = m_SkyCloudSettings.DetailErosion;
+
+	cb.CloudScaleParams[0] = m_SkyCloudSettings.ShapeScale;
+	cb.CloudScaleParams[1] = m_SkyCloudSettings.DetailScale;
+	cb.CloudScaleParams[2] = m_SkyCloudSettings.WeatherScale;
+	cb.CloudScaleParams[3] = m_SkyCloudSettings.WindSkew;
+
+	cb.CloudWindParams[0] = windDirX;
+	cb.CloudWindParams[1] = windDirZ;
+	cb.CloudWindParams[2] = m_SkyCloudSettings.WindSpeed;
+	cb.CloudWindParams[3] = m_SkyCloudSettings.EvolveSpeed;
+
+	cb.CloudPhaseParams[0] = m_SkyCloudSettings.ForwardG;
+	cb.CloudPhaseParams[1] = m_SkyCloudSettings.BackG;
+	cb.CloudPhaseParams[2] = m_SkyCloudSettings.PhaseBlend;
+	cb.CloudPhaseParams[3] = m_SkyCloudSettings.SunIntensity;
+
+	cb.CloudScatterParams[0] = m_SkyCloudSettings.MultiScatter;
+	cb.CloudScatterParams[1] = m_SkyCloudSettings.PowderStrength;
+	cb.CloudScatterParams[2] = m_SkyCloudSettings.CirrusIntensity;
+	cb.CloudScatterParams[3] = m_SkyCloudSettings.BaseHeightVar;
+
+	cb.CloudAmbientTop[0] = m_SkyCloudSettings.AmbientTop[0];
+	cb.CloudAmbientTop[1] = m_SkyCloudSettings.AmbientTop[1];
+	cb.CloudAmbientTop[2] = m_SkyCloudSettings.AmbientTop[2];
+	cb.CloudAmbientTop[3] = m_SkyCloudSettings.AnvilAmount;
+
+	cb.CloudAmbientBottom[0] = m_SkyCloudSettings.AmbientBottom[0];
+	cb.CloudAmbientBottom[1] = m_SkyCloudSettings.AmbientBottom[1];
+	cb.CloudAmbientBottom[2] = m_SkyCloudSettings.AmbientBottom[2];
+	cb.CloudAmbientBottom[3] = m_SkyCloudSettings.SkyBgIntensity;
+
+	cb.CloudHazeParams[0] = m_SkyCloudSettings.HazeColor[0];
+	cb.CloudHazeParams[1] = m_SkyCloudSettings.HazeColor[1];
+	cb.CloudHazeParams[2] = m_SkyCloudSettings.HazeColor[2];
+	cb.CloudHazeParams[3] = m_SkyCloudSettings.HazeDistance;
+
+	cb.CloudMarchParams[0] = static_cast<float>(m_SkyCloudSettings.MaxSteps);
+	cb.CloudMarchParams[1] = static_cast<float>(m_SkyCloudSettings.LightSteps);
+	cb.CloudMarchParams[2] = m_SkyCloudSettings.TemporalBlend;
+	cb.CloudMarchParams[3] = m_CloudHistoryValid[targetIdx] ? 1.0f : 0.0f;
+
+	cb.CloudResolutionParams[0] = 1.0f / 960.0f;
+	cb.CloudResolutionParams[1] = 1.0f / 540.0f;
+	cb.CloudResolutionParams[2] = jitterX;
+	cb.CloudResolutionParams[3] = jitterY;
+
+	cb.CloudMiscParams[0] = static_cast<float>(m_SkyCloudSettings.DebugView);
+	cb.CloudMiscParams[1] = 0.0f;
+	cb.CloudMiscParams[2] = 4.0f;
+	cb.CloudMiscParams[3] = m_SkyCloudSettings.RespectGBufferOnly ? 1.0f : 0.0f;
+
+	RENDER_TARGET* lightedColorBuffer = m_RenderTargetManager.GetLightedColorBuffer();
+	RENDER_TARGET* postProcessBuffer  = m_RenderTargetManager.GetPostProcessBuffer();
+	RENDER_TARGET* depthTexture       = m_RenderTargetManager.GetDepthTexture();
+	RENDER_TARGET* normalBuffer       = m_RenderTargetManager.GetNormalBuffer();
+	RENDER_TARGET* materialBuffer     = m_RenderTargetManager.GetMaterialBuffer();
+
+	// G-Buffer 法線・マテリアル・深度および space1 の雲テクスチャブロックをバインド
+	SetTexture(TEXTURE_TYPE::NORMAL,   normalBuffer);
+	SetTexture(TEXTURE_TYPE::DEPTH,    depthTexture);
+	SetTexture(TEXTURE_TYPE::MATERIAL, materialBuffer);
+	SetMaterialTextureTable(m_SkyCloudTextureBlock);
+
+	// --- Pass 1: 半解像度 (960x540) レイマーチ (MRT: Color + Dist) ---
+	{
+		D3D12_RESOURCE_BARRIER toRT[2] = {
+			CD3DX12_RESOURCE_BARRIER::Transition(m_CloudColorBuffer->Resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+			CD3DX12_RESOURCE_BARRIER::Transition(m_CloudDistBuffer->Resource.Get(),  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)
+		};
+		m_GraphicsCommandList->ResourceBarrier(2, toRT);
+
+		D3D12_VIEWPORT vp{ 0.0f, 0.0f, 960.0f, 540.0f, 0.0f, 1.0f };
+		D3D12_RECT     sc{ 0, 0, 960, 540 };
+		m_GraphicsCommandList->RSSetViewports(1, &vp);
+		m_GraphicsCommandList->RSSetScissorRects(1, &sc);
+
+		D3D12_CPU_DESCRIPTOR_HANDLE rtvs[2] = { m_CloudColorBuffer->RTVHandle, m_CloudDistBuffer->RTVHandle };
+		m_GraphicsCommandList->OMSetRenderTargets(2, rtvs, FALSE, nullptr);
+
+		// リソース作成時の optimizedClearValue ({0, 0, 0, 1}) と一致させて D3D12 WARNING #820 を防ぐ
+		const FLOAT clearColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+		m_GraphicsCommandList->ClearRenderTargetView(m_CloudColorBuffer->RTVHandle, clearColor, 0, nullptr);
+		m_GraphicsCommandList->ClearRenderTargetView(m_CloudDistBuffer->RTVHandle,  clearColor, 0, nullptr);
+
+		if (SetPipelineState("SkyCloudRaymarch")) {
+			SetConstant(CONSTANT_TYPE::SUBSET, &cb, sizeof(cb));
+			DrawScreen();
+		}
+
+		D3D12_RESOURCE_BARRIER toSRV[2] = {
+			CD3DX12_RESOURCE_BARRIER::Transition(m_CloudColorBuffer->Resource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+			CD3DX12_RESOURCE_BARRIER::Transition(m_CloudDistBuffer->Resource.Get(),  D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+		};
+		m_GraphicsCommandList->ResourceBarrier(2, toSRV);
+	}
+
+	// --- Pass 2: 半解像度 (960x540) 時間方向蓄積（Temporal Reprojection） ---
+	const unsigned int currHistIdx = m_CloudHistoryPingPong[targetIdx];
+	const unsigned int prevHistIdx = (currHistIdx + 1u) & 1u;
+	RENDER_TARGET* currHistory = m_CloudHistoryBuffer[targetIdx][currHistIdx].get();
+	RENDER_TARGET* prevHistory = m_CloudHistoryBuffer[targetIdx][prevHistIdx].get();
+
+	DrawFullScreenPass("SkyCloudTemporal", m_CloudColorBuffer.get(), prevHistory, currHistory, &cb, sizeof(cb));
+
+	// --- Pass 3: フル解像度 (1920x1080) バイラテラルアップサンプル＆シーン合成 ---
+	{
+		auto toSRV = CD3DX12_RESOURCE_BARRIER::Transition(
+			lightedColorBuffer->Resource.Get(),
+			D3D12_RESOURCE_STATE_RENDER_TARGET,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		m_GraphicsCommandList->ResourceBarrier(1, &toSRV);
+	}
+
+	SetTexture(TEXTURE_TYPE::NORMAL,   normalBuffer);
+	SetTexture(TEXTURE_TYPE::DEPTH,    depthTexture);
+	SetTexture(TEXTURE_TYPE::MATERIAL, materialBuffer);
+	SetMaterialTextureTable(m_SkyCloudTextureBlock);
+
+	DrawFullScreenPass("SkyCloudComposite", lightedColorBuffer, currHistory, postProcessBuffer, &cb, sizeof(cb));
+
+	// PostProcessBuffer から LightedColorBuffer へ結果を書き戻す
+	{
+		D3D12_RESOURCE_BARRIER copyBarriers[2] = {
+			CD3DX12_RESOURCE_BARRIER::Transition(lightedColorBuffer->Resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+			CD3DX12_RESOURCE_BARRIER::Transition(postProcessBuffer->Resource.Get(),  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE)
+		};
+		m_GraphicsCommandList->ResourceBarrier(2, copyBarriers);
+
+		m_GraphicsCommandList->CopyResource(lightedColorBuffer->Resource.Get(), postProcessBuffer->Resource.Get());
+
+		D3D12_RESOURCE_BARRIER restoreBarriers[2] = {
+			CD3DX12_RESOURCE_BARRIER::Transition(lightedColorBuffer->Resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST,   D3D12_RESOURCE_STATE_RENDER_TARGET),
+			CD3DX12_RESOURCE_BARRIER::Transition(postProcessBuffer->Resource.Get(),  D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+		};
+		m_GraphicsCommandList->ResourceBarrier(2, restoreBarriers);
+	}
+
+	// 次フレーム用の履歴情報を更新
+	m_PrevViewProj[targetIdx]         = currViewProj;
+	m_CloudHistoryValid[targetIdx]    = true;
+	m_CloudHistoryPingPong[targetIdx] = prevHistIdx;
+
+	// 後続の ForwardTransparent パスのために RTV / DSV / Viewport / テクスチャ状態を完全に復元する
+	D3D12_CPU_DESCRIPTOR_HANDLE readOnlyDepthHandle = m_RenderTargetManager.GetReadOnlyDepthBufferHandle();
+	m_GraphicsCommandList->OMSetRenderTargets(1, &lightedColorBuffer->RTVHandle, TRUE, &readOnlyDepthHandle);
+
+	D3D12_VIEWPORT fullVP{ 0.0f, 0.0f, 1920.0f, 1080.0f, 0.0f, 1.0f };
+	D3D12_RECT     fullSC{ 0, 0, 1920, 1080 };
+	m_GraphicsCommandList->RSSetViewports(1, &fullVP);
+	m_GraphicsCommandList->RSSetScissorRects(1, &fullSC);
+
+	SetTexture(TEXTURE_TYPE::DEPTH, depthTexture);
+	if (m_DefaultMaterialBlock != Types::INVALID_DESCRIPTOR_INDEX) {
+		SetMaterialTextureTable(m_DefaultMaterialBlock);
 	}
 }
 

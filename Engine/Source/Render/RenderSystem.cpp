@@ -78,6 +78,7 @@ namespace EngineCore::RenderSystem {
 
 		if (renderManager && !renderManager->IsShadowPass()) {
 			renderManager->BeginForwardTransparentPass();
+			renderManager->RenderSkyClouds();
 		}
 
 		for (auto* component : forwardTransparentComponents) {

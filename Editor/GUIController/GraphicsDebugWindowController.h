@@ -14,6 +14,7 @@ namespace GUIController::Window {
 
 	private:
 		void DrawBloom();
+		void DrawSkyClouds();
     };
 
 }
