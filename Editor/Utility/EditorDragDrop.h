@@ -24,6 +24,7 @@ namespace Editor::DragDrop {
         Model,     // .obj, .fbx, .gltf, .glb, .meshbin
         Texture,   // .dds, .png, .jpg, .jpeg, .bmp, .tga
         Shader,    // .hlsl
+        Material,  // .mat.yaml
         LuaScript, // .lua
         Scene      // .scene.yaml
     };

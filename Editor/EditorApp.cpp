@@ -16,14 +16,17 @@
 #include "Engine/Source/Component/Camera/Camera.h"
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "Editor/Component/EditorCameraController.h"
+#include "Engine/Source/Asset/MaterialAsset.h"
 #include "Engine/Source/Asset/MeshAsset.h"
 #include "Engine/Source/Input/Input.h"
+#include "Engine/Source/Render/Material.h"
 #include "Engine/Source/Script/ScriptSystem.h"
 #include "Engine/Source/Scene/SceneManager.h"
 #include "Engine/Source/Utility/Log.h"
 #include "Engine/Source/Utility/Profiler.h"
 #include "Engine/Source/Utility/FrameTime.h"
 #include "Engine/Source/Utility/ResourcePath.h"
+#include "Editor/Utility/EditorDragDrop.h"
 #include "Editor/Utility/FileOperations.h"
 #include "Editor/Utility/FilePicker.h"
 #include "ThirdParty/ImGui/Code/imgui.h"
@@ -35,6 +38,86 @@
 #include <shellapi.h>
 
 namespace Editor {
+
+	namespace {
+		std::string ToLowerAscii(std::string value) {
+			for (char& c : value) {
+				if (c >= 'A' && c <= 'Z') {
+					c = static_cast<char>(c - 'A' + 'a');
+				}
+			}
+			return value;
+		}
+
+		std::string NormalizeAbsoluteForMatch(const std::filesystem::path& p) {
+			if (p.empty()) {
+				return {};
+			}
+			std::error_code ec;
+			std::filesystem::path absPath = std::filesystem::absolute(p, ec);
+			if (ec || absPath.empty()) {
+				absPath = p;
+			}
+			std::string s = FileOperations::PathToUtf8(absPath.lexically_normal());
+			while (s.size() > 1 && s.back() == '/') {
+				if (s.size() == 3 && s[1] == ':') {
+					break;
+				}
+				s.pop_back();
+			}
+			return s;
+		}
+
+		bool RebaseMovedAssetPath(
+			const std::string& currentUtf8,
+			const std::string& oldUtf8,
+			const std::string& newUtf8,
+			std::string& outUpdatedUtf8) {
+			if (currentUtf8.empty() || oldUtf8.empty() || newUtf8.empty()) {
+				return false;
+			}
+			const std::string curNorm = NormalizeAbsoluteForMatch(FileOperations::PathFromUtf8(currentUtf8));
+			const std::string oldNorm = NormalizeAbsoluteForMatch(FileOperations::PathFromUtf8(oldUtf8));
+			const std::string curLower = ToLowerAscii(curNorm);
+			const std::string oldLower = ToLowerAscii(oldNorm);
+
+			if (curLower == oldLower) {
+				outUpdatedUtf8 = newUtf8;
+				return true;
+			}
+			if (curLower.size() > oldLower.size() &&
+				curLower.compare(0, oldLower.size(), oldLower) == 0) {
+				const std::filesystem::path newBase = FileOperations::PathFromUtf8(newUtf8);
+				if (oldLower.back() == '/') {
+					outUpdatedUtf8 = FileOperations::PathToUtf8(
+						newBase / FileOperations::PathFromUtf8(curNorm.substr(oldLower.size())));
+					return true;
+				}
+				if (curLower[oldLower.size()] == '/') {
+					outUpdatedUtf8 = FileOperations::PathToUtf8(
+						newBase / FileOperations::PathFromUtf8(curNorm.substr(oldLower.size() + 1)));
+					return true;
+				}
+			}
+			return false;
+		}
+
+		bool IsSameOrUnderPath(const std::string& currentUtf8, const std::string& targetUtf8) {
+			if (currentUtf8.empty() || targetUtf8.empty()) {
+				return false;
+			}
+			const std::string curLower = ToLowerAscii(NormalizeAbsoluteForMatch(FileOperations::PathFromUtf8(currentUtf8)));
+			const std::string targetLower = ToLowerAscii(NormalizeAbsoluteForMatch(FileOperations::PathFromUtf8(targetUtf8)));
+			if (curLower == targetLower) {
+				return true;
+			}
+			if (curLower.size() > targetLower.size() &&
+				curLower.compare(0, targetLower.size(), targetLower) == 0) {
+				return targetLower.back() == '/' || curLower[targetLower.size()] == '/';
+			}
+			return false;
+		}
+	} // namespace
 
 	EditorApp* EditorApp::m_Instance = nullptr;
 
@@ -57,6 +140,9 @@ namespace Editor {
 	}
 
 	EditorApp::~EditorApp() {
+		if (m_InspectorWindow) {
+			m_InspectorWindow->ClearCachedMaterial();
+		}
 		m_Instance = nullptr;
 	}
 
@@ -79,6 +165,7 @@ namespace Editor {
 		if (auto* w = m_WindowManager.FindWindow<GUIController::Window::InspectorWindowController>()) dockLabels.inspector = w->GetWindowLabel();
 		m_ImGuiController.SetDefaultDockLabels(dockLabels);
 
+		m_InspectorWindow = m_WindowManager.FindWindow<GUIController::Window::InspectorWindowController>();
 		m_ProjectWindow = m_WindowManager.FindWindow<GUIController::Window::ProjectWindowController>();
 		if (m_ProjectWindow) {
 			GUIController::Window::ProjectWindowCallbacks callbacks;
@@ -97,6 +184,15 @@ namespace Editor {
 			};
 			callbacks.onActiveSceneChanged = [this]() {
 				UpdateWindowTitle();
+			};
+			callbacks.onAssetSelected = [this](const std::string& assetPath) {
+				SetSelectedAssetPath(assetPath);
+			};
+			callbacks.onAssetMoved = [this](const std::string& oldPath, const std::string& newPath) {
+				UpdateSelectedAssetPathAfterMove(oldPath, newPath);
+			};
+			callbacks.onAssetDeleted = [this](const std::string& deletedPath) {
+				ClearSelectedAssetPathIfDeleted(deletedPath);
 			};
 			callbacks.isPlaying = [this]() {
 				return m_IsPlaying;
@@ -371,18 +467,31 @@ namespace Editor {
 
 	void EditorApp::DrawDirtyConfirmModal() {
 		if (m_OpenDirtyConfirmModal) {
-			ImGui::OpenPopup("Close Project");
+			ImGui::OpenPopup("Unsaved Changes");
 			m_OpenDirtyConfirmModal = false;
 		}
 
 		ImVec2 center = ImGui::GetMainViewport()->GetCenter();
 		ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
-		if (!ImGui::BeginPopupModal("Close Project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+		if (!ImGui::BeginPopupModal("Unsaved Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
 			return;
 		}
 
-		ImGui::TextUnformatted("The current scene has unsaved changes. Save before continuing?");
+		const bool sceneDirty = m_Engine.GetSceneManager().IsDirty();
+		const bool checkMaterials =
+			m_DirtyConfirmAction.type == PendingActionType::OpenProject ||
+			m_DirtyConfirmAction.type == PendingActionType::CloseToHub ||
+			m_DirtyConfirmAction.type == PendingActionType::ExitApp;
+		const bool materialsDirty = checkMaterials && EngineCore::Asset::HasDirtyMaterials();
+
+		if (sceneDirty && materialsDirty) {
+			ImGui::TextUnformatted("The current scene and one or more materials have unsaved changes. Save before continuing?");
+		} else if (materialsDirty) {
+			ImGui::TextUnformatted("One or more materials have unsaved changes. Save before continuing?");
+		} else {
+			ImGui::TextUnformatted("The current scene has unsaved changes. Save before continuing?");
+		}
 		ImGui::Spacing();
 		ImGui::Separator();
 		ImGui::Spacing();
@@ -552,7 +661,13 @@ namespace Editor {
 		if (m_OpenDirtyConfirmModal || m_DirtyConfirmAction.type != PendingActionType::None) {
 			return;
 		}
-		if (m_AppMode == AppMode::Editor && m_Engine.GetSceneManager().IsDirty()) {
+		const bool isProjectTransition =
+			action.type == PendingActionType::OpenProject ||
+			action.type == PendingActionType::CloseToHub;
+		const bool hasUnsavedChanges =
+			m_Engine.GetSceneManager().IsDirty() ||
+			(isProjectTransition && EngineCore::Asset::HasDirtyMaterials());
+		if (m_AppMode == AppMode::Editor && hasUnsavedChanges) {
 			m_DirtyConfirmAction = action;
 			m_OpenDirtyConfirmModal = true;
 		} else {
@@ -599,15 +714,33 @@ namespace Editor {
 				StopPlayMode();
 			}
 			auto& sceneManager = m_Engine.GetSceneManager();
-			bool saved = false;
-			if (sceneManager.GetCurrentScenePath().empty()) {
-				saved = HandleSaveSceneAs();
-			} else {
-				saved = sceneManager.SaveCurrentScene();
-				UpdateWindowTitle();
+			if (sceneManager.IsDirty()) {
+				bool saved = false;
+				if (sceneManager.GetCurrentScenePath().empty()) {
+					saved = HandleSaveSceneAs();
+				} else {
+					saved = sceneManager.SaveCurrentScene();
+					UpdateWindowTitle();
+				}
+				if (!saved) {
+					return;
+				}
 			}
-			if (!saved) {
-				return;
+			const bool isProjectOrExit =
+				action.type == PendingActionType::OpenProject ||
+				action.type == PendingActionType::CloseToHub ||
+				action.type == PendingActionType::ExitApp;
+			if (isProjectOrExit) {
+				for (const auto& dirtyMat : EngineCore::Asset::GetDirtyMaterials()) {
+					if (!EngineCore::Asset::SaveMaterial(dirtyMat)) {
+						// m_PendingAction / m_DirtyConfirmAction は既にクリア済みのため、ここで遷移・終了を安全に中断する
+						const std::string matPath = dirtyMat ? dirtyMat->GetAssetPath() : std::string("(null)");
+						EngineCore::Log::Write(
+							EngineCore::Log::Level::Error,
+							"[Editor] Failed to save material '" + matPath + "'; aborting transition/exit.");
+						return;
+					}
+				}
 			}
 		}
 
@@ -678,6 +811,11 @@ namespace Editor {
 		m_Engine.GetObjectManager().FlushRemovedObjects();
 		m_PlaySnapshotYaml.clear();
 		m_PlaySnapshotScenePath.clear();
+		ClearSelectedAssetPath();
+		if (m_InspectorWindow) {
+			m_InspectorWindow->ClearCachedMaterial();
+		}
+		EngineCore::Asset::ClearMaterialCache();
 
 		// 5. スクリプトシステムの完全リセット
 		m_Engine.GetScriptSystem().Reset();
@@ -745,6 +883,11 @@ namespace Editor {
 		m_Engine.GetObjectManager().FlushRemovedObjects();
 		m_PlaySnapshotYaml.clear();
 		m_PlaySnapshotScenePath.clear();
+		ClearSelectedAssetPath();
+		if (m_InspectorWindow) {
+			m_InspectorWindow->ClearCachedMaterial();
+		}
+		EngineCore::Asset::ClearMaterialCache();
 
 		// 5. スクリプトシステムの完全リセット
 		m_Engine.GetScriptSystem().Reset();
@@ -870,6 +1013,29 @@ namespace Editor {
 
 	void EditorApp::HandleSaveScene() {
 		if (m_AppMode != AppMode::Editor) return;
+
+		// GameObject 未選択かつ .mat.yaml 選択中で未保存ならマテリアルを保存する
+		// （共有マテリアルアセットへの変更は Unity 方式で Play 停止後も維持されるため、Play 中の Ctrl+S でも保存を許可する。
+		//   シーン保存自体は直後の m_IsPlaying ガードで引き続き抑止する）
+		if (m_Engine.GetObjectManager().GetSelectedObject() == nullptr &&
+			!m_SelectedAssetPath.empty() &&
+			Editor::DragDrop::ClassifyAssetPath(FileOperations::PathFromUtf8(m_SelectedAssetPath), false) ==
+				Editor::DragDrop::AssetKind::Material) {
+			const std::string selectedNormLower =
+				ToLowerAscii(NormalizeAbsoluteForMatch(FileOperations::PathFromUtf8(m_SelectedAssetPath)));
+			for (const auto& dirtyMat : EngineCore::Asset::GetDirtyMaterials()) {
+				if (!dirtyMat) {
+					continue;
+				}
+				const std::string matNormLower =
+					ToLowerAscii(NormalizeAbsoluteForMatch(FileOperations::PathFromUtf8(dirtyMat->GetAssetPath())));
+				if (!selectedNormLower.empty() && matNormLower == selectedNormLower) {
+					EngineCore::Asset::SaveMaterial(dirtyMat);
+					return;
+				}
+			}
+		}
+
 		if (m_IsPlaying) {
 			EngineCore::Log::Write(EngineCore::Log::Level::Warning, "[Editor] Cannot save scene while playing. Stop Play mode first.");
 			return;
@@ -942,7 +1108,7 @@ namespace Editor {
 			return true;
 		}
 
-		if (m_Engine.GetSceneManager().IsDirty()) {
+		if (m_Engine.GetSceneManager().IsDirty() || EngineCore::Asset::HasDirtyMaterials()) {
 			PendingAction action;
 			action.type = PendingActionType::ExitApp;
 			m_DirtyConfirmAction = action;
@@ -959,6 +1125,19 @@ namespace Editor {
 		}
 		m_Engine.GetRenderManager().WaitGPU();
 		return false;
+	}
+
+	void EditorApp::UpdateSelectedAssetPathAfterMove(const std::string& oldPath, const std::string& newPath) {
+		std::string updatedPath;
+		if (RebaseMovedAssetPath(m_SelectedAssetPath, oldPath, newPath, updatedPath)) {
+			m_SelectedAssetPath = std::move(updatedPath);
+		}
+	}
+
+	void EditorApp::ClearSelectedAssetPathIfDeleted(const std::string& deletedPath) {
+		if (IsSameOrUnderPath(m_SelectedAssetPath, deletedPath)) {
+			m_SelectedAssetPath.clear();
+		}
 	}
 
 	void EditorApp::MenuBarCommand(WPARAM wParam) {

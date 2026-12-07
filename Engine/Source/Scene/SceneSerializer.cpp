@@ -1,8 +1,6 @@
 #include "SceneSerializer.h"
 
 #include <cstdint>
-#include <filesystem>
-#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -10,6 +8,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include "Engine/Source/Asset/MaterialYaml.h"
 #include "Engine/Source/Manager/ObjectManager.h"
 #include "Engine/Source/Manager/ComponentFactory.h"
 #include "Engine/Source/GameObject/GameObject.h"
@@ -24,8 +23,6 @@
 #include "Engine/Source/Component/Polygon/SpriteRenderer.h"
 #include "Engine/Source/Component/PostProcessComponent.h"
 #include "Engine/Source/Render/Material.h"
-#include "Engine/Source/Render/RenderManager.h"
-#include "Engine/Source/Render/ShaderMetadata.h"
 #include "Engine/Source/Script/ScriptComponent.h"
 #include "Engine/Source/Script/ScriptSystem.h"
 #include "Engine/Source/Utility/Log.h"
@@ -41,36 +38,7 @@ namespace EngineCore::Scene {
 			Log::Write(Log::Level::Warning, "[Scene] " + message);
 		}
 
-		// --- Vector / Enum 変換ヘルパー ---
-
-		void EmitVector2(YAML::Emitter& out, const Vector2& v) {
-			out << YAML::Flow << YAML::BeginSeq << v.x << v.y << YAML::EndSeq;
-		}
-
-		void EmitVector3(YAML::Emitter& out, const Vector3& v) {
-			out << YAML::Flow << YAML::BeginSeq << v.x << v.y << v.z << YAML::EndSeq;
-		}
-
-		void EmitVector4(YAML::Emitter& out, const Vector4& v) {
-			out << YAML::Flow << YAML::BeginSeq << v.x << v.y << v.z << v.w << YAML::EndSeq;
-		}
-
-		bool ReadVector3(const YAML::Node& node, Vector3& out) {
-			if (!node || !node.IsSequence() || node.size() < 3) return false;
-			out.x = node[0].as<float>();
-			out.y = node[1].as<float>();
-			out.z = node[2].as<float>();
-			return true;
-		}
-
-		bool ReadVector4(const YAML::Node& node, Vector4& out) {
-			if (!node || !node.IsSequence() || node.size() < 2) return false;
-			out.x = node[0].as<float>();
-			out.y = node[1].as<float>();
-			out.z = (node.size() >= 3) ? node[2].as<float>() : 0.0f;
-			out.w = (node.size() >= 4) ? node[3].as<float>() : 0.0f;
-			return true;
-		}
+		// --- Enum 変換ヘルパー ---
 
 		const char* LightTypeToString(General::Light::LightType type) {
 			switch (type) {
@@ -138,169 +106,36 @@ namespace EngineCore::Scene {
 			return Render::CullMode::Back;
 		}
 
-		// --- パス解決ヘルパー ---
+		// --- MeshRenderer 共通のマテリアル・描画設定シリアライズ / デシリアライズ ---
 
-		std::filesystem::path PathFromUtf8(const std::string& utf8) {
-			return std::filesystem::path(reinterpret_cast<const char8_t*>(utf8.c_str()));
-		}
-
-		std::string ResolveAssetForLoad(const std::string& storedPath) {
-			if (storedPath.empty()) return "";
-			if (PathFromUtf8(storedPath).is_absolute()) {
-				return storedPath;
-			}
-			return ResourcePath::Asset(storedPath);
-		}
-
-		std::string ResolveShaderForLoad(const std::string& storedPath) {
-			if (storedPath.empty()) return "";
-			if (PathFromUtf8(storedPath).is_absolute()) {
-				return storedPath;
-			}
-			return ResourcePath::Shader(storedPath);
-		}
-
-		// --- Material のシリアライズ / デシリアライズ ---
-
-		void EmitMaterialPropertiesAndTextures(YAML::Emitter& out, const Render::Material& mat) {
-			auto* renderManager = Render::RenderManager::GetInstance();
-			const Render::ShaderMetadata* meta = (renderManager && !mat.GetShaderName().empty())
-				? renderManager->GetShaderMetadata(mat.GetShaderName())
-				: nullptr;
-
-			// 値はマテリアル自身のレイアウトで書く（バッファと必ず一致する）
-			if (const auto& properties = mat.GetProperties(); !properties.empty()) {
-				out << YAML::Key << "properties" << YAML::Value << YAML::BeginMap;
-				for (const auto& prop : properties) {
-					out << YAML::Key << prop.name << YAML::Value;
-					if (prop.type == "float") {
-						out << mat.GetFloat(prop.name);
-					} else if (prop.type == "float2") {
-						const Vector4 v = mat.GetVector(prop.name);
-						EmitVector2(out, Vector2(v.x, v.y));
-					} else if (prop.type == "float3") {
-						const Vector4 v = mat.GetVector(prop.name);
-						EmitVector3(out, Vector3(v.x, v.y, v.z));
-					} else {
-						EmitVector4(out, mat.GetVector(prop.name));
-					}
-				}
-				out << YAML::EndMap;
-			}
-
-			if (meta && !meta->textures.empty()) {
-				bool hasAnyTexture = false;
-				for (const auto& tex : meta->textures) {
-					const auto* t = mat.GetTexture(tex.name);
-					if (t && !t->FilePath.empty()) {
-						hasAnyTexture = true;
-						break;
-					}
-				}
-				if (hasAnyTexture) {
-					out << YAML::Key << "textures" << YAML::Value << YAML::BeginMap;
-					for (const auto& tex : meta->textures) {
-						const auto* t = mat.GetTexture(tex.name);
-						if (t && !t->FilePath.empty()) {
-							out << YAML::Key << tex.name << YAML::Value << ResourcePath::ToRelativeAssetPath(t->FilePath);
-						}
-					}
-					out << YAML::EndMap;
-				}
+		void EmitMeshRendererMaterial(YAML::Emitter& out, const General::MeshRenderer& meshRenderer) {
+			if (const auto mat = meshRenderer.GetMaterial(); mat && !mat->GetAssetPath().empty()) {
+				out << YAML::Key << "material" << YAML::Value << ResourcePath::ToRelativeAssetPath(mat->GetAssetPath());
 			}
 		}
 
-		void EmitMaterial(YAML::Emitter& out, const Render::Material& mat) {
-			out << YAML::BeginMap;
-			if (!mat.GetShaderFilePath().empty()) {
-				out << YAML::Key << "shader" << YAML::Value << ResourcePath::ToRelativeShaderPath(mat.GetShaderFilePath());
+		void ReadMeshRendererCommon(const YAML::Node& compNode, General::MeshRenderer& meshRenderer) {
+			if (compNode["castShadows"]) {
+				meshRenderer.SetCastShadows(compNode["castShadows"].as<bool>());
 			}
-			out << YAML::Key << "renderPass" << YAML::Value << RenderPassToString(mat.GetRenderPassType());
-			out << YAML::Key << "cullMode" << YAML::Value << CullModeToString(mat.GetCullMode());
-			if (const auto* baseTex = mat.GetTextureBaseColor(); baseTex && !baseTex->FilePath.empty()) {
-				out << YAML::Key << "baseColorTexture" << YAML::Value << ResourcePath::ToRelativeAssetPath(baseTex->FilePath);
+			if (compNode["renderPass"] && compNode["renderPass"].IsScalar()) {
+				meshRenderer.SetRenderPassType(StringToRenderPass(compNode["renderPass"].as<std::string>()));
 			}
-			EmitMaterialPropertiesAndTextures(out, mat);
-			out << YAML::EndMap;
-		}
-
-		void ReadMaterialPropertiesAndTextures(const YAML::Node& node, Render::Material& mat) {
-			auto* renderManager = Render::RenderManager::GetInstance();
-			const Render::ShaderMetadata* meta = (renderManager && !mat.GetShaderName().empty())
-				? renderManager->GetShaderMetadata(mat.GetShaderName())
-				: nullptr;
-
-			// シェーダーに無い名前は読まない（Unlit に保存されていた標準の値など）。次に保存すると消える
-			auto readProperty = [&mat](const Render::ShaderProperty& prop, const YAML::Node& valNode) {
-				try {
-					if (prop.type == "float") {
-						mat.SetFloat(prop.name, valNode.as<float>());
-					} else {
-						Vector4 v;
-						if (ReadVector4(valNode, v)) {
-							mat.SetVector(prop.name, v);
-						}
+			if (compNode["cullMode"] && compNode["cullMode"].IsScalar()) {
+				meshRenderer.SetCullMode(StringToCullMode(compNode["cullMode"].as<std::string>()));
+			}
+			if (const YAML::Node matNode = compNode["material"]; matNode) {
+				if (matNode.IsScalar()) {
+					const std::string matPath = matNode.as<std::string>();
+					if (!matPath.empty()) {
+						meshRenderer.SetMaterialPath(Asset::MaterialYaml::ResolveAssetForLoad(matPath));
 					}
-				} catch (const YAML::Exception&) {
-					LogWarning("Invalid material property value for '" + prop.name + "'");
-				}
-			};
-
-			if (const YAML::Node propsNode = node["properties"]; propsNode && propsNode.IsMap()) {
-				for (const auto& prop : mat.GetProperties()) {
-					if (const YAML::Node valNode = propsNode[prop.name]) readProperty(prop, valNode);
-				}
-			} else {
-				// 旧形式（メタデータが無いときに個別キーで保存していたもの）。標準の名前に読み替える
-				static const std::pair<const char*, const char*> kLegacyKeys[] = {
-					{ "baseColor", "BaseColor" }, { "emissionColor", "EmissionColor" }, { "metallic", "Metallic" },
-					{ "specular", "Specular" }, { "roughness", "Roughness" }, { "normalWeight", "NormalWeight" },
-				};
-				for (const auto& [key, name] : kLegacyKeys) {
-					const YAML::Node valNode = node[key];
-					if (!valNode) continue;
-					for (const auto& prop : mat.GetProperties()) {
-						if (prop.name == name) { readProperty(prop, valNode); break; }
-					}
+				} else if (matNode.IsMap()) {
+					LogWarning("Legacy inline 'material' definition is no longer supported and was skipped (using default material).");
+				} else if (!matNode.IsNull()) {
+					LogWarning("Invalid 'material' value in scene YAML; skipped (using default material).");
 				}
 			}
-
-			if (const YAML::Node texsNode = node["textures"]; meta && texsNode && texsNode.IsMap() && renderManager) {
-				for (const auto& tex : meta->textures) {
-					const YAML::Node pathNode = texsNode[tex.name];
-					if (!pathNode || !pathNode.IsScalar()) continue;
-					const std::string resolved = ResolveAssetForLoad(pathNode.as<std::string>());
-					if (auto loaded = renderManager->LoadTexture(resolved.c_str())) {
-						mat.SetTexture(tex.name, std::move(loaded));
-					}
-				}
-			}
-		}
-
-		void ReadMaterial(const YAML::Node& node, Render::Material& mat) {
-			if (!node || !node.IsMap()) return;
-
-			if (node["renderPass"]) {
-				mat.SetRenderPassType(StringToRenderPass(node["renderPass"].as<std::string>()));
-			}
-			if (node["cullMode"]) {
-				mat.SetCullMode(StringToCullMode(node["cullMode"].as<std::string>()));
-			}
-			if (node["shader"]) {
-				const std::string shaderRel = node["shader"].as<std::string>();
-				if (!shaderRel.empty()) {
-					mat.SetShaderFile(ResolveShaderForLoad(shaderRel));
-				}
-			}
-			if (node["baseColorTexture"]) {
-				const std::string texRel = node["baseColorTexture"].as<std::string>();
-				if (auto* renderManager = Render::RenderManager::GetInstance(); renderManager && !texRel.empty()) {
-					if (auto loaded = renderManager->LoadTexture(ResolveAssetForLoad(texRel).c_str())) {
-						mat.SetTextureBaseColor(std::move(loaded));
-					}
-				}
-			}
-			ReadMaterialPropertiesAndTextures(node, mat);
 		}
 
 		// --- コンポーネント単位のシリアライズ ---
@@ -316,19 +151,19 @@ namespace EngineCore::Scene {
 			out << YAML::Key << "type" << YAML::Value << component->GetTypeName();
 
 			if (const auto* transform = dynamic_cast<const General::Transform*>(component)) {
-				out << YAML::Key << "position" << YAML::Value; EmitVector3(out, transform->GetPosition());
-				out << YAML::Key << "rotation" << YAML::Value; EmitVector3(out, transform->GetRotation());
-				out << YAML::Key << "scale" << YAML::Value; EmitVector3(out, transform->GetScale());
+				out << YAML::Key << "position" << YAML::Value; Asset::MaterialYaml::EmitVector3(out, transform->GetPosition());
+				out << YAML::Key << "rotation" << YAML::Value; Asset::MaterialYaml::EmitVector3(out, transform->GetRotation());
+				out << YAML::Key << "scale" << YAML::Value; Asset::MaterialYaml::EmitVector3(out, transform->GetScale());
 			}
 			else if (const auto* camera = dynamic_cast<const General::Camera*>(component)) {
 				out << YAML::Key << "fov" << YAML::Value << camera->GetFov();
 				out << YAML::Key << "near" << YAML::Value << camera->GetNear();
 				out << YAML::Key << "far" << YAML::Value << camera->GetFar();
-				out << YAML::Key << "targetPosition" << YAML::Value; EmitVector3(out, camera->GetTargetPosition());
+				out << YAML::Key << "targetPosition" << YAML::Value; Asset::MaterialYaml::EmitVector3(out, camera->GetTargetPosition());
 			}
 			else if (const auto* light = dynamic_cast<const General::Light*>(component)) {
 				out << YAML::Key << "lightType" << YAML::Value << LightTypeToString(light->GetLightType());
-				out << YAML::Key << "color" << YAML::Value; EmitVector4(out, light->GetColor());
+				out << YAML::Key << "color" << YAML::Value; Asset::MaterialYaml::EmitVector4(out, light->GetColor());
 				out << YAML::Key << "exposure" << YAML::Value << light->GetExposure();
 				out << YAML::Key << "shadowOrthoSize" << YAML::Value << light->GetShadowOrthoSize();
 				out << YAML::Key << "shadowFov" << YAML::Value << light->GetShadowFov();
@@ -361,17 +196,19 @@ namespace EngineCore::Scene {
 			}
 			else if (const auto* fractal = dynamic_cast<const General::FractalTreeRenderer*>(component)) {
 				out << YAML::Key << "castShadows" << YAML::Value << fractal->GetCastShadows();
+				out << YAML::Key << "renderPass" << YAML::Value << RenderPassToString(fractal->GetRenderPassType());
+				out << YAML::Key << "cullMode" << YAML::Value << CullModeToString(fractal->GetCullMode());
 				out << YAML::Key << "branchDepth" << YAML::Value << fractal->GetBranchDepth();
 				out << YAML::Key << "branchAngle" << YAML::Value << fractal->GetBranchAngle();
 				out << YAML::Key << "branchLength" << YAML::Value << fractal->GetBranchLength();
 				out << YAML::Key << "childScale" << YAML::Value << fractal->GetChildScale();
-				out << YAML::Key << "material" << YAML::Value;
-				EmitMaterial(out, fractal->GetMaterial());
+				EmitMeshRendererMaterial(out, *fractal);
 			}
 			else if (const auto* meshRenderer = dynamic_cast<const General::MeshRenderer*>(component)) {
 				out << YAML::Key << "castShadows" << YAML::Value << meshRenderer->GetCastShadows();
-				out << YAML::Key << "material" << YAML::Value;
-				EmitMaterial(out, meshRenderer->GetMaterial());
+				out << YAML::Key << "renderPass" << YAML::Value << RenderPassToString(meshRenderer->GetRenderPassType());
+				out << YAML::Key << "cullMode" << YAML::Value << CullModeToString(meshRenderer->GetCullMode());
+				EmitMeshRendererMaterial(out, *meshRenderer);
 			}
 			else if (const auto* postProcess = dynamic_cast<const General::PostProcessComponent*>(component)) {
 				out << YAML::Key << "passes" << YAML::Value << YAML::BeginSeq;
@@ -379,7 +216,7 @@ namespace EngineCore::Scene {
 					out << YAML::BeginMap;
 					out << YAML::Key << "name" << YAML::Value << pass.name;
 					out << YAML::Key << "shader" << YAML::Value << ResourcePath::ToRelativeShaderPath(pass.shaderPath);
-					EmitMaterialPropertiesAndTextures(out, pass.material);
+					Asset::MaterialYaml::EmitMaterialPropertiesAndTextures(out, pass.material);
 					out << YAML::EndMap;
 				}
 				out << YAML::EndSeq;
@@ -410,7 +247,7 @@ namespace EngineCore::Scene {
 								out << std::get<std::string>(value);
 								break;
 							case Script::PropertyType::Vector3:
-								EmitVector3(out, std::get<Vector3>(value));
+								Asset::MaterialYaml::EmitVector3(out, std::get<Vector3>(value));
 								break;
 							case Script::PropertyType::GameObject: {
 								const auto runtimeId = std::get<Script::GameObjectValue>(value).id;
@@ -451,21 +288,21 @@ namespace EngineCore::Scene {
 
 			if (auto* transform = dynamic_cast<General::Transform*>(component)) {
 				Vector3 v;
-				if (ReadVector3(compNode["position"], v)) transform->SetPosition(v);
-				if (ReadVector3(compNode["rotation"], v)) transform->SetRotation(v);
-				if (ReadVector3(compNode["scale"], v)) transform->SetScale(v);
+				if (Asset::MaterialYaml::ReadVector3(compNode["position"], v)) transform->SetPosition(v);
+				if (Asset::MaterialYaml::ReadVector3(compNode["rotation"], v)) transform->SetRotation(v);
+				if (Asset::MaterialYaml::ReadVector3(compNode["scale"], v)) transform->SetScale(v);
 			}
 			else if (auto* camera = dynamic_cast<General::Camera*>(component)) {
 				if (compNode["fov"]) camera->SetFov(compNode["fov"].as<float>());
 				if (compNode["near"]) camera->SetNear(compNode["near"].as<float>());
 				if (compNode["far"]) camera->SetFar(compNode["far"].as<float>());
 				Vector3 target;
-				if (ReadVector3(compNode["targetPosition"], target)) camera->SetTargetPosition(target);
+				if (Asset::MaterialYaml::ReadVector3(compNode["targetPosition"], target)) camera->SetTargetPosition(target);
 			}
 			else if (auto* light = dynamic_cast<General::Light*>(component)) {
 				if (compNode["lightType"]) light->SetLightType(StringToLightType(compNode["lightType"].as<std::string>()));
 				Vector4 color;
-				if (ReadVector4(compNode["color"], color)) light->SetColor(color);
+				if (Asset::MaterialYaml::ReadVector4(compNode["color"], color)) light->SetColor(color);
 				if (compNode["exposure"]) light->SetExposure(compNode["exposure"].as<float>());
 				if (compNode["shadowOrthoSize"]) light->SetShadowOrthoSize(compNode["shadowOrthoSize"].as<float>());
 				if (compNode["shadowFov"]) light->SetShadowFov(compNode["shadowFov"].as<float>());
@@ -485,13 +322,13 @@ namespace EngineCore::Scene {
 						if (const YAML::Node texsNode = compNode["textures"]; texsNode && texsNode.IsSequence()) {
 							for (const auto& item : texsNode) {
 								if (item.IsScalar()) {
-									texPaths.push_back(ResolveAssetForLoad(item.as<std::string>()));
+									texPaths.push_back(Asset::MaterialYaml::ResolveAssetForLoad(item.as<std::string>()));
 								}
 							}
 						}
 						meshFilter->LoadBuiltinPlane(texPaths);
 					} else if (!meshPath.empty()) {
-						meshFilter->LoadModel(ResolveAssetForLoad(meshPath));
+						meshFilter->LoadModel(Asset::MaterialYaml::ResolveAssetForLoad(meshPath));
 					}
 				}
 				if (compNode["primitiveTopology"]) {
@@ -499,27 +336,25 @@ namespace EngineCore::Scene {
 				}
 			}
 			else if (auto* fractal = dynamic_cast<General::FractalTreeRenderer*>(component)) {
-				if (compNode["castShadows"]) fractal->SetCastShadows(compNode["castShadows"].as<bool>());
+				ReadMeshRendererCommon(compNode, *fractal);
 				if (compNode["branchDepth"]) fractal->SetBranchDepth(compNode["branchDepth"].as<int>());
 				if (compNode["branchAngle"]) fractal->SetBranchAngle(compNode["branchAngle"].as<float>());
 				if (compNode["branchLength"]) fractal->SetBranchLength(compNode["branchLength"].as<float>());
 				if (compNode["childScale"]) fractal->SetChildScale(compNode["childScale"].as<float>());
-				ReadMaterial(compNode["material"], fractal->GetMaterial());
 			}
 			else if (auto* meshRenderer = dynamic_cast<General::MeshRenderer*>(component)) {
-				if (compNode["castShadows"]) meshRenderer->SetCastShadows(compNode["castShadows"].as<bool>());
-				ReadMaterial(compNode["material"], meshRenderer->GetMaterial());
+				ReadMeshRendererCommon(compNode, *meshRenderer);
 			}
 			else if (auto* postProcess = dynamic_cast<General::PostProcessComponent*>(component)) {
 				if (const YAML::Node passesNode = compNode["passes"]; passesNode && passesNode.IsSequence()) {
 					for (const auto& passNode : passesNode) {
 						if (!passNode.IsMap() || !passNode["name"] || !passNode["shader"]) continue;
 						const std::string name = passNode["name"].as<std::string>();
-						const std::string shaderResolved = ResolveShaderForLoad(passNode["shader"].as<std::string>());
+						const std::string shaderResolved = Asset::MaterialYaml::ResolveShaderForLoad(passNode["shader"].as<std::string>());
 						if (postProcess->AddPass(name, shaderResolved)) {
 							auto& passes = postProcess->GetPasses();
 							if (!passes.empty()) {
-								ReadMaterialPropertiesAndTextures(passNode, passes.back().material);
+								Asset::MaterialYaml::ReadMaterialPropertiesAndTextures(passNode, passes.back().material, true);
 							}
 						}
 					}
@@ -553,7 +388,7 @@ namespace EngineCore::Scene {
 							break;
 						case Script::PropertyType::Vector3: {
 							Vector3 v;
-							if (ReadVector3(valNode, v)) {
+							if (Asset::MaterialYaml::ReadVector3(valNode, v)) {
 								scriptSystem->SetProperty(script->GetInstanceHandle(), prop, v);
 							}
 							break;

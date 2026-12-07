@@ -20,6 +20,7 @@ namespace EngineCore::General {
 }
 
 namespace GUIController::Window {
+	class InspectorWindowController;
 	class ProjectWindowController;
 }
 
@@ -61,7 +62,9 @@ namespace Editor {
 		UiThemeManager m_UiThemeManager;
 		GUIController::Window::WindowManager m_WindowManager;
 		GUIController::Window::ProjectWindowController* m_ProjectWindow = nullptr;
+		GUIController::Window::InspectorWindowController* m_InspectorWindow = nullptr;
 		SystemMonitor m_SystemMonitor;
+		std::string m_SelectedAssetPath;
 
 		ProjectManager m_ProjectManager;
 		ProjectHubView m_ProjectHubView;
@@ -159,6 +162,12 @@ namespace Editor {
 
 		void MenuBarCommand(WPARAM wParam);
 		void RequestOpenScene(const std::string& scenePath);
+
+		const std::string& GetSelectedAssetPath() const { return m_SelectedAssetPath; }
+		void SetSelectedAssetPath(const std::string& path) { m_SelectedAssetPath = path; }
+		void ClearSelectedAssetPath() { m_SelectedAssetPath.clear(); }
+		void UpdateSelectedAssetPathAfterMove(const std::string& oldPath, const std::string& newPath);
+		void ClearSelectedAssetPathIfDeleted(const std::string& deletedPath);
 	};
 
 }

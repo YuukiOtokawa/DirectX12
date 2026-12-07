@@ -40,8 +40,8 @@ namespace EngineCore::Utility {
             meshFilter->LoadBuiltinPlane({ EngineCore::ResourcePath::Asset("field004.dds") });
         }
         auto meshRenderer = planeObj->AddComponent<General::MeshRenderer>();
-        meshRenderer->SetShaderFile(EngineCore::ResourcePath::Shader("Geometry.hlsl")); // デフォルトのジオメトリシェーダーを使用
-        meshRenderer->GetMaterial().SetRenderPassType(EngineCore::Render::RenderPassType::DeferredOpaque);
+        meshRenderer->SetMaterialPath(EngineCore::ResourcePath::Asset("Materials/Default.mat.yaml"));
+        meshRenderer->SetRenderPassType(EngineCore::Render::RenderPassType::DeferredOpaque);
 
         {
             // 2. 天球
@@ -69,8 +69,8 @@ namespace EngineCore::Utility {
                 meshFilter->SetVertexData(skyVertexData);
                 meshFilter->SetPrimitiveTopology(skyVertexData->GetPrimitiveTopology());
             }
-            meshRenderer->SetShaderFile(EngineCore::ResourcePath::Shader("Unlit.hlsl")); // スカイドーム用のシェーダーを使用
-            meshRenderer->GetMaterial().SetRenderPassType(EngineCore::Render::RenderPassType::ForwardOpaque);
+            meshRenderer->SetMaterialPath(EngineCore::ResourcePath::Asset("Materials/SkyDome.mat.yaml"));
+            meshRenderer->SetRenderPassType(EngineCore::Render::RenderPassType::ForwardOpaque);
             meshRenderer->SetCastShadows(false); // 天球は影を落とさない
         }
 

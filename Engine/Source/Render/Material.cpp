@@ -87,12 +87,16 @@ namespace EngineCore::Render {
             memcpy(dst, &prop.defaultValue, prop.size);
         }
 
-        // ブロックは「テクスチャが実際に割り当て済みのとき」だけ反映する（遅延確保）。
+        // ブロックは「テクスチャが実際に割り当て済みのとき」または「既にブロックを確保済みのとき」に反映する（遅延確保）。
         // シーン初期化時の SetShader では未割当なので確保しない
         // （この時点ではダミーテクスチャが未生成で、確保すると不正ディスクリプタになる）。
-        if (!meta->textures.empty() && !m_Textures.empty()) {
-            EnsureTextureBlock();
-            ApplyTextureSlots();
+        if (!meta->textures.empty()) {
+            if (!m_Textures.empty()) {
+                EnsureTextureBlock();
+            }
+            if (m_TextureBlock) {
+                ApplyTextureSlots();
+            }
         }
     }
 
@@ -104,6 +108,30 @@ namespace EngineCore::Render {
             renderManager->EnsureShaderMetadata(path);
         }
         SetShader(std::filesystem::path(path).stem().string());
+    }
+
+    void Material::ClearTextures() {
+        auto rm = RenderManager::GetInstance();
+        if (m_TextureBaseColor) {
+            if (rm) {
+                rm->DeferReleaseTexture(m_TextureBaseColor);
+            }
+            m_TextureBaseColor.reset();
+        }
+        for (auto& [name, tex] : m_Textures) {
+            if (tex && rm) {
+                rm->DeferReleaseTexture(tex);
+            }
+        }
+        m_Textures.clear();
+        if (m_TextureBlock) {
+            ApplyTextureSlots();
+        }
+    }
+
+    void Material::ResetProperties() {
+        m_PropertyBuffer.clear();
+        m_Properties.clear();
     }
 
     void Material::SetTextureBaseColor(std::shared_ptr<EngineCore::Render::Types::TEXTURE> texture) {

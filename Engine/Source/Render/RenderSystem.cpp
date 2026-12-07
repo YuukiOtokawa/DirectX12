@@ -37,9 +37,10 @@ namespace EngineCore::RenderSystem {
 							continue; // Skip non-mesh components
 						}
 
-						if (auto mat = meshRenderer->GetMaterial(); mat.GetRenderPassType() == EngineCore::Render::RenderPassType::ForwardOpaque) {
+						const auto renderPass = meshRenderer->GetRenderPassType();
+						if (renderPass == EngineCore::Render::RenderPassType::ForwardOpaque) {
 							forwardOpaqueComponents.push_back(component.get());
-						} else if (mat.GetRenderPassType() == EngineCore::Render::RenderPassType::ForwardTransparent) {
+						} else if (renderPass == EngineCore::Render::RenderPassType::ForwardTransparent) {
 							forwardTransparentComponents.push_back(component.get());
 						} else {
 							deferredOpaqueComponents.push_back(component.get());

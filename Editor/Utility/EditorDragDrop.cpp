@@ -104,6 +104,9 @@ namespace Editor::DragDrop {
         if (EndsWithCaseInsensitive(fileName, ".scene.yaml")) {
             return AssetKind::Scene;
         }
+        if (EndsWithCaseInsensitive(fileName, ".mat.yaml")) {
+            return AssetKind::Material;
+        }
         if (EndsWithCaseInsensitive(fileName, ".obj") ||
             EndsWithCaseInsensitive(fileName, ".fbx") ||
             EndsWithCaseInsensitive(fileName, ".gltf") ||
@@ -139,6 +142,8 @@ namespace Editor::DragDrop {
             return "Texture";
         case AssetKind::Shader:
             return "Shader";
+        case AssetKind::Material:
+            return "Material";
         case AssetKind::LuaScript:
             return "Lua Script";
         case AssetKind::Scene:
