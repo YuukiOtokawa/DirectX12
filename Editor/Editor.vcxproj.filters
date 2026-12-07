@@ -163,6 +163,9 @@
     <ClInclude Include="Inspector\MaterialPropertyInspector.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
+    <ClInclude Include="Inspector\MaterialAssetInspector.h">
+      <Filter>ヘッダー ファイル</Filter>
+    </ClInclude>
     <ClInclude Include="Inspector\AssetDropField.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>

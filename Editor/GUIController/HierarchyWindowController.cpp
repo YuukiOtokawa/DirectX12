@@ -67,6 +67,7 @@ void GUIController::Window::HierarchyWindowController::Draw() {
 				{
 					Editor::DragDrop::AssetKind::LuaScript,
 					Editor::DragDrop::AssetKind::Model,
+					Editor::DragDrop::AssetKind::Material,
 					Editor::DragDrop::AssetKind::Texture,
 					Editor::DragDrop::AssetKind::Shader,
 				},
@@ -98,6 +99,9 @@ void GUIController::Window::HierarchyWindowController::Draw() {
 				break;
 			case Editor::DragDrop::AssetKind::Model:
 				Editor::AssetActions::ApplyModelToObject(*targetObject, pendingRowDrop->assetPath);
+				break;
+			case Editor::DragDrop::AssetKind::Material:
+				Editor::AssetActions::ApplyMaterialToObject(*targetObject, pendingRowDrop->assetPath);
 				break;
 			case Editor::DragDrop::AssetKind::Texture:
 				Editor::AssetActions::ApplyTextureToObject(*targetObject, pendingRowDrop->assetPath);

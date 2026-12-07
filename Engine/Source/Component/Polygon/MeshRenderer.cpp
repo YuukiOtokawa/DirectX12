@@ -1,5 +1,6 @@
 #include "MeshRenderer.h"
 #include "MeshFilter.h"
+#include "Engine/Source/Asset/MaterialAsset.h"
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "RenderManager.h"
 #include "Engine/Source/GameObject/GameObject.h"
@@ -7,6 +8,23 @@
 
 using namespace EngineCore::General;
 using namespace EngineCore::Render::RenderStructure;
+
+bool MeshRenderer::SetMaterialPath(const std::string& filePath) {
+	if (filePath.empty()) {
+		m_Material.reset();
+		return true;
+	}
+	auto loaded = EngineCore::Asset::LoadMaterial(filePath);
+	if (!loaded) {
+		return false;
+	}
+	m_Material = std::move(loaded);
+	return true;
+}
+
+std::shared_ptr<EngineCore::Render::Material> MeshRenderer::GetEffectiveMaterial() const {
+	return m_Material ? m_Material : EngineCore::Asset::GetDefaultMaterial();
+}
 
 void MeshRenderer::Draw() {
 	auto* owner = GetOwner();
@@ -41,6 +59,9 @@ void MeshRenderer::DrawMesh(const DirectX::XMMATRIX& world, bool bindMaterial) {
 	// 影を落とさないオブジェクトはシャドウパスでは描かない
 	if (renderManager->IsShadowPass() && !m_CastShadows) return;
 
+	auto material = GetEffectiveMaterial();
+	if (!material) return;
+
 	// Send the caller's World Matrix.
 	{
 		OBJECT_CONSTANT objectConstant{};
@@ -63,7 +84,7 @@ void MeshRenderer::DrawMesh(const DirectX::XMMATRIX& world, bool bindMaterial) {
     if (renderManager->IsShadowPass()) {
         // 頂点シェーダーで形を変えるマテリアル（例: Field.hlsl の高さ）は、影用の入口で同じ形にして描く。
         // 入口が無いマテリアルは共通の Shadow.hlsl（World をそのまま使う）
-        ID3D12PipelineState* shadowPipeline = renderManager->GetOrCreateShadowPipeline(m_Material.GetShaderFilePath());
+        ID3D12PipelineState* shadowPipeline = renderManager->GetOrCreateShadowPipeline(material->GetShaderFilePath());
         if (shadowPipeline) {
             renderManager->SetPipelineState(shadowPipeline);
         } else if (!renderManager->SetPipelineState("Shadow")) {
@@ -71,24 +92,24 @@ void MeshRenderer::DrawMesh(const DirectX::XMMATRIX& world, bool bindMaterial) {
         }
     } else {
 		// シェーダーファイル×パス種別×CullModeでPSOを引く（初回のみコンパイル）。未設定なら Geometry
-		const std::string& shaderFile = m_Material.GetShaderFilePath();
+		const std::string& shaderFile = material->GetShaderFilePath();
 		ID3D12PipelineState* pipeline = renderManager->GetOrCreatePipeline(
 			shaderFile.empty() ? EngineCore::ResourcePath::Shader("Geometry.hlsl") : shaderFile,
-			m_Material.GetRenderPassType(), "vtx", "pix", m_Material.GetCullMode());
+			m_RenderPassType, "vtx", "pix", m_CullMode);
 		if (!pipeline) return; // コンパイル失敗中は描かない
 		renderManager->SetPipelineState(pipeline);
 	}
 
 	// Reuse the material constant across consecutive branches of the same tree.
 	// 大きさ0（b3 を宣言しないシェーダー）は b3 を触らない。シェーダーが b3 を読まないので、前の描画のバインドが残っていてよい
-	if (bindMaterial && m_Material.GetBufferSize() > 0) {
+	if (bindMaterial && material->GetBufferSize() > 0) {
 		// cbuffer の大きさが不正なシェーダー（Material::SetShader でログに記録済み）では描かない
-		if (!renderManager->SetConstant(EngineCore::Render::RenderManager::CONSTANT_TYPE::SUBSET, m_Material.GetBufferData(), static_cast<unsigned int>(m_Material.GetBufferSize()))) return;
+		if (!renderManager->SetConstant(EngineCore::Render::RenderManager::CONSTANT_TYPE::SUBSET, material->GetBufferData(), static_cast<unsigned int>(material->GetBufferSize()))) return;
 	}
 
 	// Bind Material Textures
-	if (m_Material.GetTextureBaseColor()) {
-		renderManager->SetTexture(EngineCore::Render::RenderManager::TEXTURE_TYPE::BASE_COLOR, m_Material.GetTextureBaseColor());
+	if (material->GetTextureBaseColor()) {
+		renderManager->SetTexture(EngineCore::Render::RenderManager::TEXTURE_TYPE::BASE_COLOR, material->GetTextureBaseColor());
 	} else if (vertexData->GetTextures().empty()) {
 		// テクスチャがないとき（読み込み失敗を含む）に、前のオブジェクトのテクスチャを使わない
 		renderManager->SetTexture(EngineCore::Render::RenderManager::TEXTURE_TYPE::BASE_COLOR, renderManager->GetWhiteTexture());
@@ -99,8 +120,8 @@ void MeshRenderer::DrawMesh(const DirectX::XMMATRIX& world, bool bindMaterial) {
 	}
 
 	// マテリアルテクスチャ(space1)テーブルをバインド
-	if (m_Material.HasTextureBlock()) {
-		renderManager->SetMaterialTextureTable(m_Material.GetTextureBlock());
+	if (material->HasTextureBlock()) {
+		renderManager->SetMaterialTextureTable(material->GetTextureBlock());
 	} else {
 		renderManager->SetMaterialTextureTable(renderManager->GetDefaultMaterialBlock());
 	}

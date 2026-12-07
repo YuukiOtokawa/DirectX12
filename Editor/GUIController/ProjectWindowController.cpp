@@ -10,6 +10,8 @@
 
 #include "Editor/Utility/EditorDragDrop.h"
 #include "Editor/Utility/FileOperations.h"
+#include "Engine/Source/Asset/MaterialAsset.h"
+#include "Engine/Source/Manager/ObjectManager.h"
 #include "Engine/Source/Scene/SceneManager.h"
 #include "Engine/Source/Utility/Log.h"
 #include "Engine/Source/Utility/ResourcePath.h"
@@ -118,7 +120,7 @@ namespace GUIController::Window {
 
         std::string DetectPreservedExtension(const std::string& fileName) {
             static constexpr std::string_view kExtensions[] = {
-                ".scene.yaml", ".lua", ".hlsl", ".hlsli"
+                ".scene.yaml", ".mat.yaml", ".lua", ".hlsl", ".hlsli"
             };
             for (const auto ext : kExtensions) {
                 if (EndsWithCaseInsensitive(fileName, ext)) {
@@ -411,6 +413,9 @@ namespace GUIController::Window {
             if (ImGui::MenuItem("Scene (.scene.yaml)")) {
                 OpenCreateModal(CreateAssetType::Scene);
             }
+            if (ImGui::MenuItem("Material (.mat.yaml)")) {
+                OpenCreateModal(CreateAssetType::Material);
+            }
             if (ImGui::MenuItem("Lua Script (.lua)")) {
                 OpenCreateModal(CreateAssetType::LuaScript);
             }
@@ -522,6 +527,15 @@ namespace GUIController::Window {
             ImGui::PushID(static_cast<int>(i));
             if (ImGui::Selectable(label.c_str(), isSelected, ImGuiSelectableFlags_AllowDoubleClick)) {
                 SetSelectedItem(item.fullPath);
+                if (!item.isDirectory &&
+                    Editor::DragDrop::ClassifyAssetPath(item.fullPath, false) == Editor::DragDrop::AssetKind::Material) {
+                    if (auto* objectManager = EngineCore::Manager::ObjectManager::GetInstance()) {
+                        objectManager->SelectObject(nullptr);
+                    }
+                    if (m_Callbacks.onAssetSelected) {
+                        m_Callbacks.onAssetSelected(PathToUtf8(item.fullPath));
+                    }
+                }
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     if (item.isDirectory) {
                         SetSelectedFolder(item.fullPath);
@@ -668,6 +682,12 @@ namespace GUIController::Window {
             return false;
         }
 
+        const std::string srcUtf8 = PathToUtf8(src);
+        const std::string dstUtf8 = PathToUtf8(dstPath);
+        EngineCore::Asset::NotifyMaterialMoved(srcUtf8, dstUtf8);
+        if (m_Callbacks.onAssetMoved) {
+            m_Callbacks.onAssetMoved(srcUtf8, dstUtf8);
+        }
         UpdateOpenScenePathAfterMove(src, dstPath);
 
         std::filesystem::path updatedFolder;
@@ -732,6 +752,9 @@ namespace GUIController::Window {
             if (ImGui::MenuItem("Scene (.scene.yaml)")) {
                 OpenCreateModal(CreateAssetType::Scene, createTarget);
             }
+            if (ImGui::MenuItem("Material (.mat.yaml)")) {
+                OpenCreateModal(CreateAssetType::Material, createTarget);
+            }
             if (ImGui::MenuItem("Lua Script (.lua)")) {
                 OpenCreateModal(CreateAssetType::LuaScript, createTarget);
             }
@@ -776,6 +799,9 @@ namespace GUIController::Window {
             if (ImGui::MenuItem("Scene (.scene.yaml)")) {
                 OpenCreateModal(CreateAssetType::Scene);
             }
+            if (ImGui::MenuItem("Material (.mat.yaml)")) {
+                OpenCreateModal(CreateAssetType::Material);
+            }
             if (ImGui::MenuItem("Lua Script (.lua)")) {
                 OpenCreateModal(CreateAssetType::LuaScript);
             }
@@ -803,6 +829,7 @@ namespace GUIController::Window {
         switch (type) {
         case CreateAssetType::Folder: defaultName = "NewFolder"; break;
         case CreateAssetType::Scene: defaultName = "NewScene"; break;
+        case CreateAssetType::Material: defaultName = "NewMaterial"; break;
         case CreateAssetType::LuaScript: defaultName = "NewScript"; break;
         case CreateAssetType::HlslShader: defaultName = "NewShader"; break;
         default: break;
@@ -847,6 +874,7 @@ namespace GUIController::Window {
             switch (m_PendingCreateType) {
             case CreateAssetType::Folder: typeLabel = "Folder Name"; break;
             case CreateAssetType::Scene: typeLabel = "Scene Name"; break;
+            case CreateAssetType::Material: typeLabel = "Material Name"; break;
             case CreateAssetType::LuaScript: typeLabel = "Script Name"; break;
             case CreateAssetType::HlslShader: typeLabel = "Shader Name"; break;
             default: break;
@@ -862,6 +890,10 @@ namespace GUIController::Window {
                 stem = StripExtensionCaseInsensitive(rawInput, ".scene.yaml");
                 stem = StripExtensionCaseInsensitive(stem, ".yaml");
                 finalName = stem + ".scene.yaml";
+            } else if (m_PendingCreateType == CreateAssetType::Material) {
+                stem = StripExtensionCaseInsensitive(rawInput, ".mat.yaml");
+                stem = StripExtensionCaseInsensitive(stem, ".yaml");
+                finalName = stem + ".mat.yaml";
             } else if (m_PendingCreateType == CreateAssetType::LuaScript) {
                 stem = StripExtensionCaseInsensitive(rawInput, ".lua");
                 finalName = stem + ".lua";
@@ -912,6 +944,8 @@ namespace GUIController::Window {
                     }
                 } else if (m_PendingCreateType == CreateAssetType::Scene) {
                     ok = WriteTextFile(targetPath, BuildDefaultSceneYaml(stem), &err);
+                } else if (m_PendingCreateType == CreateAssetType::Material) {
+                    ok = WriteTextFile(targetPath, "version: 1\nshader: Geometry.hlsl\n", &err);
                 } else if (m_PendingCreateType == CreateAssetType::LuaScript) {
                     ok = WriteTextFile(targetPath, BuildLuaScriptTemplate(stem), &err);
                 } else if (m_PendingCreateType == CreateAssetType::HlslShader) {
@@ -920,6 +954,14 @@ namespace GUIController::Window {
 
                 if (ok) {
                     SetSelectedItem(targetPath);
+                    if (m_PendingCreateType == CreateAssetType::Material) {
+                        if (auto* objectManager = EngineCore::Manager::ObjectManager::GetInstance()) {
+                            objectManager->SelectObject(nullptr);
+                        }
+                        if (m_Callbacks.onAssetSelected) {
+                            m_Callbacks.onAssetSelected(PathToUtf8(targetPath));
+                        }
+                    }
                     Refresh();
                     ImGui::CloseCurrentPopup();
                 } else {
@@ -984,6 +1026,12 @@ namespace GUIController::Window {
                 std::error_code ec;
                 std::filesystem::rename(m_ModalTargetPath, newPath, ec);
                 if (!ec) {
+                    const std::string oldUtf8 = PathToUtf8(m_ModalTargetPath);
+                    const std::string newUtf8 = PathToUtf8(newPath);
+                    EngineCore::Asset::NotifyMaterialMoved(oldUtf8, newUtf8);
+                    if (m_Callbacks.onAssetMoved) {
+                        m_Callbacks.onAssetMoved(oldUtf8, newUtf8);
+                    }
                     UpdateOpenScenePathAfterMove(m_ModalTargetPath, newPath);
                     std::filesystem::path updatedFolder;
                     if (RebaseMovedPath(m_SelectedFolder, m_ModalTargetPath, newPath, updatedFolder)) {
@@ -1030,6 +1078,11 @@ namespace GUIController::Window {
 
                     std::string err;
                     if (MoveToRecycleBin(m_ModalTargetPath, &err)) {
+                        const std::string deletedUtf8 = PathToUtf8(m_ModalTargetPath);
+                        EngineCore::Asset::NotifyMaterialDeleted(deletedUtf8);
+                        if (m_Callbacks.onAssetDeleted) {
+                            m_Callbacks.onAssetDeleted(deletedUtf8);
+                        }
                         if (affectsOpenScene && sceneMgr) {
                             sceneMgr->SetCurrentScenePath("");
                             sceneMgr->MarkDirty();
@@ -1041,7 +1094,8 @@ namespace GUIController::Window {
                             IsPathUnderDirectory(m_SelectedFolder, m_ModalTargetPath)) {
                             SetSelectedFolder(assetsRoot);
                         }
-                        if (PathsEqualCaseInsensitive(m_SelectedItemPath, m_ModalTargetPath)) {
+                        if (PathsEqualCaseInsensitive(m_SelectedItemPath, m_ModalTargetPath) ||
+                            IsPathUnderDirectory(m_SelectedItemPath, m_ModalTargetPath)) {
                             SetSelectedItem({});
                         }
                         Refresh();

@@ -36,8 +36,10 @@ namespace EngineCore::Render {
         std::string m_Name;
         std::string m_ShaderName;
         std::string m_ShaderFilePath;
-        RenderPassType m_RenderPassType = RenderPassType::DeferredOpaque;
-        CullMode m_CullMode = CullMode::Back;
+        // 元の大文字小文字を保持した絶対パス。非アセット（組み込みデフォルトやポストプロセス用）は空文字
+        std::string m_AssetPath;
+        bool m_IsReadOnly = false;
+        bool m_IsDirty = false;
 
         // b3 に送るプロパティバッファと、それを作ったときのレイアウト。b3 の無いシェーダーでは両方空。
         // RenderManager のメタデータは PSO を作るたびに読み直されて差し替わるので、
@@ -62,12 +64,19 @@ namespace EngineCore::Render {
         const std::string& GetName() const { return m_Name; }
         void SetName(const std::string& name) { m_Name = name; }
 
-        RenderPassType GetRenderPassType() const { return m_RenderPassType; }
-        void SetRenderPassType(RenderPassType type) { m_RenderPassType = type; }
+        const std::string& GetAssetPath() const { return m_AssetPath; }
+        void SetAssetPath(const std::string& path) { m_AssetPath = path; }
 
-        // PSO は描画時に引き直されるので、変えるだけでよい
-        CullMode GetCullMode() const { return m_CullMode; }
-        void SetCullMode(CullMode mode) { m_CullMode = mode; }
+        bool IsReadOnly() const { return m_IsReadOnly; }
+        void SetReadOnly(bool readOnly) { m_IsReadOnly = readOnly; }
+
+        bool IsDirty() const { return m_IsDirty; }
+        void MarkDirty() {
+            if (!m_IsReadOnly) {
+                m_IsDirty = true;
+            }
+        }
+        void ClearDirty() { m_IsDirty = false; }
 
         // プロパティバッファを新しいシェーダーのレイアウトで作り直す。
         // 前のレイアウトと名前・型が同じプロパティは値を引き継ぎ、それ以外は [Default] の値になる
@@ -78,6 +87,11 @@ namespace EngineCore::Render {
         // パスを設定し、ファイル名(拡張子なし)をシェーダー名として SetShader する
         void SetShaderFile(const std::string& path);
         const std::string& GetShaderFilePath() const { return m_ShaderFilePath; }
+
+        // ベースカラーおよび動的テクスチャをすべて遅延解放してクリアし、確保済みブロックのスロットをダミーに戻す
+        void ClearTextures();
+        // プロパティバッファとレイアウトを空にする（直後に SetShaderFile を呼ぶと旧値を引き継がず [Default] で再初期化される）
+        void ResetProperties();
 
         const void* GetBufferData() const { return m_PropertyBuffer.data(); }
         size_t GetBufferSize() const { return m_PropertyBuffer.size(); }

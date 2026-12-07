@@ -13,6 +13,7 @@
 #include "Engine/Source/Input/Input.h"
 #include "Engine/Source/Script/ScriptSystem.h"
 #include "Engine/Source/Scene/SceneManager.h"
+#include "Engine/Source/Asset/MaterialAsset.h"
 
 #include <filesystem>
 
@@ -25,7 +26,17 @@ namespace EngineCore {
 		m_SceneManager = std::make_unique<Scene::SceneManager>(m_ObjectManager);
 	}
 
-	Engine::~Engine() = default;
+	Engine::~Engine() {
+		// Material::m_TextureBlock のデリータが RenderManager へアクセスするため、
+		// m_RenderManager が破棄される前に GPU 完了待ち・全オブジェクト解放・マテリアルキャッシュ解放を行う
+		if (m_RenderManager) {
+			m_RenderManager->WaitGPU();
+		}
+		if (m_ObjectManager) {
+			m_ObjectManager->ClearAllObjects();
+		}
+		Asset::ClearMaterialCache();
+	}
 
 	void Engine::Initialize(HWND hWnd, ResourcePath::Layout layout) {
 		ResourcePath::SetLayout(layout);

@@ -113,6 +113,8 @@
     <ClCompile Include="Source\Render\ShaderMetadata.cpp" />
     <ClCompile Include="Source\Render\ShaderIncludeHandler.cpp" />
     <ClCompile Include="Source\Asset\MeshAsset.cpp" />
+    <ClCompile Include="Source\Asset\MaterialYaml.cpp" />
+    <ClCompile Include="Source\Asset\MaterialAsset.cpp" />
     <ClCompile Include="Source\Scene\SceneManager.cpp" />
     <ClCompile Include="Source\Scene\SceneSerializer.cpp" />
     <ClCompile Include="Source\Utility\RenderStats.cpp" />
@@ -171,6 +173,8 @@
     <ClInclude Include="Source\Script\ScriptPrelude.h" />
     <ClInclude Include="Source\Utility\BinaryStream.h" />
     <ClInclude Include="Source\Asset\MeshAsset.h" />
+    <ClInclude Include="Source\Asset\MaterialYaml.h" />
+    <ClInclude Include="Source\Asset\MaterialAsset.h" />
     <ClInclude Include="Source\Scene\SceneManager.h" />
     <ClInclude Include="Source\Scene\SceneSerializer.h" />
     <ClInclude Include="Source\Utility\RenderStats.h" />

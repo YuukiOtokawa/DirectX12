@@ -14,6 +14,9 @@ namespace GUIController::Window {
         std::function<void(const std::string& scenePath)> onOpenScene;
         std::function<void(const std::string& relativeToScenesDir)> onSetStartupScene;
         std::function<void()> onActiveSceneChanged;
+        std::function<void(const std::string& assetPath)> onAssetSelected;
+        std::function<void(const std::string& oldPath, const std::string& newPath)> onAssetMoved;
+        std::function<void(const std::string& path)> onAssetDeleted;
         std::function<bool()> isPlaying;
     };
 
@@ -34,6 +37,7 @@ namespace GUIController::Window {
             None,
             Folder,
             Scene,
+            Material,
             LuaScript,
             HlslShader
         };

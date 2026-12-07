@@ -9,6 +9,7 @@
 #include "Engine/Source/Component/Transform/Transform.h"
 #include "Engine/Source/GameObject/GameObject.h"
 #include "Engine/Source/Manager/ObjectManager.h"
+#include "Engine/Source/Utility/Log.h"
 
 #include <DirectXMath.h>
 #include <cmath>
@@ -219,14 +220,33 @@ void SceneViewWindowController::Draw() {
 		EngineCore::General::Camera* editorCamera = editorApp ? editorApp->FindEditorCamera() : nullptr;
 
 		if (!isCameraControlling) {
-			std::string droppedModelPath;
-			if (Editor::DragDrop::AcceptAssetDrop(Editor::DragDrop::AssetKind::Model, droppedModelPath)) {
-				const Vector3 spawnPos = ComputeModelDropPosition(
-					imageMin,
-					imageSize,
-					ImGui::GetMousePos(),
-					editorCamera);
-				Editor::AssetActions::SpawnModelGameObject(droppedModelPath, spawnPos);
+			std::string droppedAssetPath;
+			Editor::DragDrop::AssetKind matchedKind = Editor::DragDrop::AssetKind::Unknown;
+			if (Editor::DragDrop::AcceptAssetDropAny(
+					{
+						Editor::DragDrop::AssetKind::Model,
+						Editor::DragDrop::AssetKind::Material,
+					},
+					droppedAssetPath,
+					matchedKind)) {
+				if (matchedKind == Editor::DragDrop::AssetKind::Model) {
+					const Vector3 spawnPos = ComputeModelDropPosition(
+						imageMin,
+						imageSize,
+						ImGui::GetMousePos(),
+						editorCamera);
+					Editor::AssetActions::SpawnModelGameObject(droppedAssetPath, spawnPos);
+				} else if (matchedKind == Editor::DragDrop::AssetKind::Material) {
+					EngineCore::General::GameObject* targetObject =
+						objectManager ? objectManager->GetSelectedObject() : nullptr;
+					if (targetObject) {
+						Editor::AssetActions::ApplyMaterialToObject(*targetObject, droppedAssetPath);
+					} else {
+						EngineCore::Log::Write(
+							EngineCore::Log::Level::Info,
+							"Cannot apply material in Scene View: no GameObject is selected.");
+					}
+				}
 			}
 		}
 

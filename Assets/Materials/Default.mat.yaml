@@ -1,0 +1,9 @@
+version: 1
+shader: Geometry.hlsl
+properties:
+  BaseColor: [1, 1, 1, 1]
+  EmissionColor: [0, 0, 0, 1]
+  Metallic: 0
+  Specular: 0.5
+  Roughness: 0.5
+  NormalWeight: 1

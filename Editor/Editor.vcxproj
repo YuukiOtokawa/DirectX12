@@ -113,6 +113,7 @@
     <ClInclude Include="Inspector\InspectorRegistry.h" />
     <ClInclude Include="GUIController\WindowManager.h" />
     <ClInclude Include="Inspector\MaterialPropertyInspector.h" />
+    <ClInclude Include="Inspector\MaterialAssetInspector.h" />
     <ClInclude Include="Inspector\AssetDropField.h" />
     <ClInclude Include="GUIController\SystemInfoWindowController.h" />
     <ClInclude Include="GUIController\FrameProfilerWindowController.h" />

@@ -160,6 +160,54 @@ namespace EngineCore::Manager {
 		}
 	}
 
+	void ObjectManager::ClearAllObjects() {
+		m_PendingRemoveIDs.clear();
+
+		std::vector<uint64_t> toRemove;
+		for (const auto& entry : m_Objects) {
+			if (entry.object) {
+				toRemove.push_back(entry.object->GetID());
+			}
+		}
+
+		if (toRemove.empty()) {
+			m_SelectedObject = nullptr;
+			return;
+		}
+
+		if (auto* renderManager = EngineCore::Render::RenderManager::GetInstance()) {
+			renderManager->WaitGPU();
+		}
+
+		// まず通常ライフサイクル（OnBeforeDestroy 含む）で破棄を試みる
+		constexpr int kMaxPassCount = 8;
+		for (int pass = 0; pass < kMaxPassCount; ++pass) {
+			for (uint64_t id : toRemove) {
+				RemoveObject(id);
+			}
+			toRemove.clear();
+			for (const auto& entry : m_Objects) {
+				if (entry.object) {
+					toRemove.push_back(entry.object->GetID());
+				}
+			}
+			if (toRemove.empty()) {
+				break;
+			}
+		}
+
+		// 上限を超えても残っているオブジェクト（永続含む）をすべて強制解放する
+		for (size_t i = 0; i < m_Objects.size(); ++i) {
+			if (m_Objects[i].object) {
+				m_Objects[i].object.reset();
+				m_Objects[i].generation++;
+				m_FreeEntries.push_back(static_cast<Index>(i));
+			}
+		}
+		m_PendingRemoveIDs.clear();
+		m_SelectedObject = nullptr;
+	}
+
 	General::GameObject* ObjectManager::FindObject(const uint64_t id) const {
 		if (!IsValid(id)) {
 			return nullptr;

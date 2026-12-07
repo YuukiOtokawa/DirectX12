@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "Editor/Utility/FileOperations.h"
+#include "Engine/Source/Asset/MaterialAsset.h"
 #include "Engine/Source/Component/Polygon/MeshFilter.h"
 #include "Engine/Source/Component/Polygon/MeshRenderer.h"
 #include "Engine/Source/Component/Transform/Transform.h"
@@ -16,6 +17,7 @@
 #include "Engine/Source/Script/ScriptComponent.h"
 #include "Engine/Source/Script/ScriptSystem.h"
 #include "Engine/Source/Utility/Log.h"
+#include "Engine/Source/Utility/ResourcePath.h"
 #include "Engine/Source/Utility/VertexData.h"
 
 namespace Editor::AssetActions {
@@ -28,10 +30,52 @@ namespace Editor::AssetActions {
             }
         }
 
+        std::string GetMaterialDisplayName(const EngineCore::Render::Material& material) {
+            const std::string& assetPath = material.GetAssetPath();
+            if (!assetPath.empty()) {
+                const std::string fileName =
+                    Editor::FileOperations::PathToUtf8(Editor::FileOperations::PathFromUtf8(assetPath).filename());
+                if (!fileName.empty()) {
+                    return fileName;
+                }
+                return assetPath;
+            }
+            return material.GetName().empty() ? std::string("(Material)") : material.GetName();
+        }
+
+        std::string NormalizeShaderPathForCompare(const std::string& path) {
+            if (path.empty()) {
+                return {};
+            }
+            std::string rel = EngineCore::ResourcePath::ToRelativeShaderPath(path);
+            if (rel.empty()) {
+                rel = path;
+            }
+            std::string normalized =
+                Editor::FileOperations::PathToUtf8(Editor::FileOperations::PathFromUtf8(rel).lexically_normal());
+            for (char& c : normalized) {
+                if (c == '\\') {
+                    c = '/';
+                } else if (c >= 'A' && c <= 'Z') {
+                    c = static_cast<char>(c - 'A' + 'a');
+                }
+            }
+            return normalized;
+        }
+
     } // namespace
 
-    bool ApplyShaderToMaterial(EngineCore::Render::Material& material, const std::string& shaderPath) {
+    bool ApplyShaderToMaterial(
+        EngineCore::Render::Material& material,
+        const std::string& shaderPath,
+        EngineCore::Render::RenderPassType passType,
+        EngineCore::Render::CullMode cullMode) {
         if (shaderPath.empty()) {
+            return false;
+        }
+        if (material.IsReadOnly()) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+                                   "Cannot modify shader on a read-only material.");
             return false;
         }
 
@@ -40,11 +84,19 @@ namespace Editor::AssetActions {
             return false;
         }
 
-        if (!renderManager->ReloadPipeline(shaderPath, material.GetRenderPassType(), material.GetCullMode())) {
+        if (!renderManager->ReloadPipeline(shaderPath, passType, cullMode)) {
             return false;
         }
 
+        const bool shaderChanged =
+            NormalizeShaderPathForCompare(material.GetShaderFilePath()) !=
+            NormalizeShaderPathForCompare(shaderPath);
+
         material.SetShaderFile(shaderPath);
+        if (shaderChanged) {
+            material.MarkDirty();
+        }
+        EngineCore::Asset::RefreshMaterialsUsingShader(shaderPath);
         return true;
     }
 
@@ -189,6 +241,27 @@ namespace Editor::AssetActions {
         return true;
     }
 
+    bool ApplyMaterialToObject(EngineCore::General::GameObject& obj, const std::string& materialPath) {
+        if (materialPath.empty()) {
+            return false;
+        }
+
+        auto* renderer = obj.GetComponent<EngineCore::General::MeshRenderer>();
+        if (!renderer) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Info,
+                                   "Cannot apply material to '" + obj.GetName() +
+                                       "': MeshRenderer component not found.");
+            return false;
+        }
+
+        if (!renderer->SetMaterialPath(materialPath)) {
+            return false;
+        }
+
+        MarkSceneDirty();
+        return true;
+    }
+
     bool ApplyShaderToObject(EngineCore::General::GameObject& obj, const std::string& shaderPath) {
         if (shaderPath.empty()) {
             return false;
@@ -202,11 +275,25 @@ namespace Editor::AssetActions {
             return false;
         }
 
-        if (!ApplyShaderToMaterial(renderer->GetMaterial(), shaderPath)) {
+        auto material = renderer->GetMaterial();
+        if (!material || material->IsReadOnly()) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+                                   "Cannot apply shader to '" + obj.GetName() +
+                                       "': assign an editable Material asset first.");
             return false;
         }
 
-        MarkSceneDirty();
+        if (!ApplyShaderToMaterial(
+                *material,
+                shaderPath,
+                renderer->GetRenderPassType(),
+                renderer->GetCullMode())) {
+            return false;
+        }
+
+        EngineCore::Log::Write(EngineCore::Log::Level::Info,
+                               "Updated shared material '" + GetMaterialDisplayName(*material) +
+                                   "' (changes apply to all objects using it).");
         return true;
     }
 
@@ -223,6 +310,14 @@ namespace Editor::AssetActions {
             return false;
         }
 
+        auto material = renderer->GetMaterial();
+        if (!material || material->IsReadOnly()) {
+            EngineCore::Log::Write(EngineCore::Log::Level::Warning,
+                                   "Cannot apply texture to '" + obj.GetName() +
+                                       "': assign an editable Material asset first.");
+            return false;
+        }
+
         auto* renderManager = EngineCore::Render::RenderManager::GetInstance();
         if (!renderManager) {
             return false;
@@ -234,8 +329,11 @@ namespace Editor::AssetActions {
             return false;
         }
 
-        renderer->GetMaterial().SetTextureBaseColor(std::move(texture));
-        MarkSceneDirty();
+        material->SetTextureBaseColor(std::move(texture));
+        material->MarkDirty();
+        EngineCore::Log::Write(EngineCore::Log::Level::Info,
+                               "Updated shared material '" + GetMaterialDisplayName(*material) +
+                                   "' (changes apply to all objects using it).");
         return true;
     }
 

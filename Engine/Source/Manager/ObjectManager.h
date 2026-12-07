@@ -53,6 +53,8 @@ namespace EngineCore::Manager {
 		void FlushRemovedObjects();
 		// シーン切替用：IsPersistent() == true のオブジェクトを残して他を一括破棄する（GPU 完了待ち込み）
 		void ClearSceneObjects();
+		// エンジン終了用：永続オブジェクトを含め全オブジェクトを確実に解放する（GPU 完了待ち込み）
+		void ClearAllObjects();
 
 		bool IsValid(const uint64_t id) const;
 		// ID（ハンドル）からオブジェクトを引く。破棄済み・不正な ID なら nullptr

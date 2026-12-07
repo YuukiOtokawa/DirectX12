@@ -54,17 +54,9 @@ objects:
         primitiveTopology: TriangleList
       - type: MeshRenderer
         castShadows: false
-        material:
-          shader: Unlit.hlsl
-          renderPass: ForwardOpaque
-          cullMode: Back
-          properties:
-            BaseColor: [1, 1, 1, 1]
-            EmissionColor: [0, 0, 0, 1]
-            Metallic: 0
-            Specular: 0.5
-            Roughness: 0.5
-            NormalWeight: 1
+        renderPass: ForwardOpaque
+        cullMode: Back
+        material: Materials/SkyDome.mat.yaml
   - id: 5
     name: GroundPlane
     active: true
@@ -80,17 +72,9 @@ objects:
         primitiveTopology: TriangleList
       - type: MeshRenderer
         castShadows: true
-        material:
-          shader: Geometry.hlsl
-          renderPass: DeferredOpaque
-          cullMode: Back
-          properties:
-            BaseColor: [1, 1, 1, 1]
-            EmissionColor: [0, 0, 0, 1]
-            Metallic: 0
-            Specular: 0.5
-            Roughness: 0.5
-            NormalWeight: 1
+        renderPass: DeferredOpaque
+        cullMode: Back
+        material: Materials/Default.mat.yaml
       - type: Rotator
         properties:
           speed: 90
