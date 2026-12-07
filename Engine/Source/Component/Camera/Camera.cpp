@@ -130,4 +130,5 @@ void Camera::Draw() {
         transform ? Vector4(transform->Position.x, transform->Position.y, transform->Position.z, 1.0f) : Vector4(0.0f, 0.0f, 0.0f, 1.0f);
 
 	renderManager->SetConstant(EngineCore::Render::RenderManager::CONSTANT_TYPE::CAMERA, &cameraConstant, sizeof(cameraConstant));
+	renderManager->SetViewCamera(cameraConstant);
 }

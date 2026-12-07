@@ -247,6 +247,7 @@ namespace EngineCore::Render {
 		// --- マテリアルテクスチャ（space1 連続テーブル）---
 		// 指定indexにSRVを作る（ブロックスロット用）
 		void         CreateShaderResourceViewAt(unsigned int index, ID3D12Resource* Resource);
+		void         CreateShaderResourceView3DAt(unsigned int index, ID3D12Resource* Resource);
 		// 連続8枠を確保し全スロットをダミーで初期化、先頭indexを返す
 		unsigned int AllocateMaterialTextureBlock();
 		void         FreeMaterialTextureBlock(unsigned int blockBase);
@@ -405,6 +406,67 @@ namespace EngineCore::Render {
 			int   DebugView = 0;
 		};
 		BloomSettings& GetBloomSettings() { return m_BloomSettings; }
+
+		// 空の雲層（Sky Clouds）のパラメータ（Ace Combat 7 / 8 風の球殻ボリューム雲）
+		struct SkyCloudSettings {
+			bool  Enabled            = true;
+			bool  RespectGBufferOnly = true;  // SkyDome（ForwardOpaque）の深度を無視し、G-Buffer 不透明物のみで雲を遮蔽する
+			float SkyBgIntensity     = 1.0f;  // カメラが SkyDome 外に出たときの大気散乱背景の強さ
+
+			// 雲層の球殻ジオメトリ（入道雲が背高く聳え立つよう CloudTop を 380 に拡大）
+			float PlanetRadius       = 250000.0f;
+			float CloudBottom        = 55.0f;
+			float CloudTop           = 380.0f;
+			float MaxDistance        = 3000.0f;
+
+			// 雲の形・分布（下層・中層・上層＋背の高い入道雲が見える既定値）
+			float Coverage           = 0.52f;
+			float CloudTypeBias      = 0.38f; // プラスにするほど背の高い入道雲（積乱雲）が発達する
+			float Density            = 0.085f;
+			float DetailErosion      = 0.56f;
+			float AnvilAmount        = 0.45f; // 入道雲の頭頂部の張り出し（かなとこ雲）の強さ
+			float BaseHeightVar      = 0.65f; // 中層雲（第2層）の強さと雲底高さの揺らぎ
+			float CirrusIntensity    = 0.38f; // 最上層の巻雲（筋雲）の強さ
+
+			// ノイズ周期と風アニメーション
+			float ShapeScale         = 340.0f;
+			float DetailScale        = 35.0f;
+			float WeatherScale       = 1800.0f;
+			float WindSkew           = 28.0f;
+			float WindDirectionDeg   = 25.0f;
+			float WindSpeed          = 4.5f;
+			float EvolveSpeed        = 0.6f;
+
+			// ライティング・多重散乱・空気遠望（白い輝きとコブの溝の青みのある陰影を両立する設定）
+			float SunIntensity       = 2.25f;
+			float ForwardG           = 0.76f;
+			float BackG              = -0.28f;
+			float PhaseBlend         = 0.28f;
+			float MultiScatter       = 0.66f;
+			float PowderStrength     = 0.78f;
+			float AmbientTop[3]      = { 0.75f, 0.85f, 0.98f };
+			float AmbientBottom[3]   = { 0.38f, 0.49f, 0.66f };
+			float HazeColor[3]       = { 0.50f, 0.66f, 0.90f };
+			float HazeDistance       = 1100.0f;
+
+			// 品質・時間蓄積・デバッグ表示
+			int   MaxSteps           = 64;
+			int   LightSteps         = 6;
+			float TemporalBlend      = 0.88f;
+			int   DebugView          = 0;     // 0:通常 / 1:Raw / 2:Temporal / 3:Distance / 4:Weather
+		};
+		SkyCloudSettings& GetSkyCloudSettings() { return m_SkyCloudSettings; }
+		void SetViewCamera(const CAMERA_CONSTANT& camera);
+		void RenderSkyClouds();
+		void RegenerateSkyCloudNoise() { m_SkyCloudNoiseReady = false; }
+		RENDER_TARGET* GetCloudWeatherMap() const { return m_CloudWeatherMap.get(); }
+		RENDER_TARGET* GetCloudColorBuffer() const { return m_CloudColorBuffer.get(); }
+		RENDER_TARGET* GetCloudDistBuffer() const { return m_CloudDistBuffer.get(); }
+		RENDER_TARGET* GetCloudHistoryBuffer(unsigned int targetIdx = 0) const {
+			unsigned int t = (targetIdx < 2) ? targetIdx : 0;
+			unsigned int p = (m_CloudHistoryPingPong[t] + 1) & 1;
+			return m_CloudHistoryBuffer[t][p].get();
+		}
 		// data/size を渡すと、そのパス描画時に SUBSET(b3) として定数バッファをバインドする
 		void AddPostProcessPass(const std::string& name, const std::string& shaderFile, const void* data = nullptr, size_t size = 0) {
 			ActivePostProcessPass pass;
@@ -488,6 +550,25 @@ namespace EngineCore::Render {
 		bool HasShadowEntry(const std::string& shaderFile);
 
 		BloomSettings m_BloomSettings;
+
+		void EnsureSkyCloudResources();
+		void GenerateSkyCloudNoise();
+
+		SkyCloudSettings                m_SkyCloudSettings;
+		bool                            m_SkyCloudResourcesCreated = false;
+		bool                            m_SkyCloudNoiseReady       = false;
+		unsigned int                    m_SkyCloudTextureBlock     = Types::INVALID_DESCRIPTOR_INDEX;
+		std::unique_ptr<TEXTURE>        m_CloudShapeTex3D;
+		std::unique_ptr<TEXTURE>        m_CloudDetailTex3D;
+		std::unique_ptr<RENDER_TARGET>  m_CloudWeatherMap;
+		std::unique_ptr<RENDER_TARGET>  m_CloudColorBuffer;
+		std::unique_ptr<RENDER_TARGET>  m_CloudDistBuffer;
+		std::unique_ptr<RENDER_TARGET>  m_CloudHistoryBuffer[2][2];
+		unsigned int                    m_CloudHistoryPingPong[2] = { 0, 0 };
+		bool                            m_CloudHistoryValid[2]    = { false, false };
+		DirectX::XMFLOAT4X4             m_PrevViewProj[2]         = {};
+		CAMERA_CONSTANT                 m_ViewCamera[2]           = {};
+		bool                            m_HasViewCamera[2]        = { false, false };
 	};
 
 #pragma endregion RenderManager

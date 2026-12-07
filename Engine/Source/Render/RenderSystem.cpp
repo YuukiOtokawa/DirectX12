@@ -113,7 +113,8 @@ namespace EngineCore::RenderSystem {
 			if (renderManager) {
 				renderManager->BeginGpuScope("ForwardTransparent");
 				renderManager->BeginForwardTransparentPass();
-			}
+				renderManager->RenderSkyClouds();
+		}
 			for (auto* component : forwardTransparentComponents) {
 				component->Draw();
 			}
