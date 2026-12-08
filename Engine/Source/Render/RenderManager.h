@@ -219,15 +219,25 @@ namespace EngineCore::Render {
 
 		std::unique_ptr<TEXTURE>	m_WhiteTexture;          // 未割当スロットとテクスチャなし用の1x1白
 		std::unique_ptr<TEXTURE>	m_BlackTexture;          // 環境マップなし用の1x1黒
+		std::unique_ptr<TEXTURE>	m_FlatNormalTexture;     // 未ベイク時の法線マップ用1x1上向き法線(0,1,0)
 		ComPtr<ID3D12Resource>		m_WhiteUpload;           // ↑のアップロード用（GPU消費まで保持）
 		ComPtr<ID3D12Resource>		m_BlackUpload;
+		ComPtr<ID3D12Resource>		m_FlatNormalUpload;
 		std::unique_ptr<TEXTURE>	m_NoiseTexture3D;        // タイル可能な 3D ノイズ（t8、R: Perlin, G: Worley）。ボリューム雲などで使う
 		ComPtr<ID3D12Resource>		m_NoiseUpload;           // ↑のアップロード用（GPU消費まで保持）
 		std::list<unsigned int>		m_MaterialBlockPool;     // 空きブロック先頭indexのリスト
 		unsigned int				m_DefaultMaterialBlock = 0; // ステップ1検証用の既定ブロック
 		bool						m_MaterialTexInitialized = false;
 
+		bool						m_IsCommandListOpen = false;
+		bool						m_HasRecordedUploads = false;
 		bool						m_IsShadowPass = false;
+		unsigned int				m_CurrentShadowCascade = 0;
+		DirectX::XMFLOAT4X4			m_CurrentViewMatrix = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+		DirectX::XMFLOAT4X4			m_CurrentProjectionMatrix = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+		DirectX::XMFLOAT3			m_CurrentCameraPosition = { 0.0f, 0.0f, 0.0f };
+		DirectX::XMFLOAT4X4			m_CurrentLightViewMatrix = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+		DirectX::XMFLOAT4X4			m_CurrentLightProjectionMatrix = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 		RenderStats					m_RenderStats;
 		ID3D12PipelineState*		m_LastBoundPSO = nullptr;
 		GpuProfiler					m_GpuProfiler;
@@ -348,17 +358,49 @@ namespace EngineCore::Render {
 			SCENE_COLOR,
 			// t8: タイル可能な 3D ノイズ（Common.hlsli の TextureNoise3D）。ルートパラメータの末尾（CONSTANT_TYPE::FRAME の次）
 			NOISE_3D = 14,
+			// t9: MeshField 用ベイク済みハイトマップ（R32_FLOAT、VS/PS 両方から参照）
+			FIELD_HEIGHT = 15,
+			// t10: MeshField 用ベイク済みローカル法線マップ（R8G8B8A8_UNORM、PS から参照）
+			FIELD_NORMAL = 16,
 		};
 		std::unique_ptr<TEXTURE> LoadTexture(const char* FileName);
 		void SetTexture(TEXTURE_TYPE Type, const TEXTURE* Texture);
 		void SetTexture(TEXTURE_TYPE Type, const RENDER_TARGET* Texture);
 
+		// MeshField 用ハイトマップ・法線マップの GPU 事前ベイクパラメータ
+		struct FieldBakeParams {
+			int   seed         = 0;
+			float noiseScale   = 0.001f;
+			float heightScale  = 1000.0f;
+			int   octaves      = 10;
+			bool  invertHeight = true;
+
+			bool operator==(const FieldBakeParams& o) const {
+				return seed == o.seed &&
+					noiseScale == o.noiseScale &&
+					heightScale == o.heightScale &&
+					octaves == o.octaves &&
+					invertHeight == o.invertHeight;
+			}
+			bool operator!=(const FieldBakeParams& o) const { return !(*this == o); }
+		};
+
+		// MeshField 用ハイトマップ・法線マップの GPU 事前ベイク（サイズ＋パラメータキーキャッシュ）
+		// 同一サイズ・同一パラメータならキャッシュを再利用し、未ベイクや forceRebake 時は次回描画開始時に GPU ベイクを実行する
+		void EnsureFieldBaked(int numVertexX, int numVertexY, const FieldBakeParams& params = {}, bool forceRebake = false);
+		// 指定サイズ・パラメータに対応するベイク済みハイトマップ(t9)・法線マップ(t10)をバインド（未ベイク時は安全なダミーをバインド）
+		void BindBakedFieldTextures(int numVertexX, int numVertexY, const FieldBakeParams& params = {});
+		// 指定サイズ・パラメータのベイク済みハイトマップ縮小 min/max リードバック結果から、ローカル XZ 範囲 [x0,x1]x[y0,y1] の高さ範囲を返す（未準備時は false）
+		bool TryGetBakedFieldHeightRange(int numVertexX, int numVertexY, const FieldBakeParams& params, int x0, int y0, int x1, int y1, float& outMinY, float& outMaxY) const;
+
 		//頂点バッファ
 		std::unique_ptr<VERTEX_BUFFER> CreateVertexBuffer(unsigned int Stride, unsigned int Size);
+		std::unique_ptr<VERTEX_BUFFER> CreateStaticVertexBuffer(unsigned int Stride, unsigned int Count, const void* Data);
 		void SetVertexBuffer(const VERTEX_BUFFER* VertexBuffer);
 
 		//インデックスバッファ
 		std::unique_ptr<INDEX_BUFFER> CreateIndexBuffer(unsigned int Size);
+		std::unique_ptr<INDEX_BUFFER> CreateStaticIndexBuffer(unsigned int Count, const unsigned int* Data);
 		void SetIndexBuffer(const INDEX_BUFFER* IndexBuffer);
 
 		IDXGISwapChain3* GetSwapChain() { return m_SwapChain.Get(); }
@@ -510,6 +552,11 @@ namespace EngineCore::Render {
 		unsigned int GetBloomMipCount() const { return m_RenderTargetManager.GetBloomMipCount(); }
 
 		bool IsShadowPass() const { return m_IsShadowPass; }
+		// 現在描画中のビュー／ライト行列（DirectXMath 標準の非転置・行ベクトル規約: p_clip = p_world * View * Projection）
+		DirectX::XMMATRIX GetCurrentViewProjection() const;
+		DirectX::XMFLOAT3 GetCurrentCameraPosition() const;
+		DirectX::XMMATRIX GetCurrentLightViewProjection() const;
+		unsigned int GetCurrentShadowCascade() const;
 
 		// --- RenderStats & System Metrics (Phase 1) ---
 		void SetRenderStatsEnabled(bool enabled) { m_RenderStats.SetEnabled(enabled); }
@@ -569,6 +616,54 @@ namespace EngineCore::Render {
 		DirectX::XMFLOAT4X4             m_PrevViewProj[2]         = {};
 		CAMERA_CONSTANT                 m_ViewCamera[2]           = {};
 		bool                            m_HasViewCamera[2]        = { false, false };
+
+		// --- 静的バッファ（DEFAULT ヒープ）の保留アップロードキュー ---
+		struct PendingBufferUpload {
+			ComPtr<ID3D12Resource> dstResource;
+			ComPtr<ID3D12Resource> stagingResource;
+			UINT64                 size = 0;
+			D3D12_RESOURCE_STATES  afterState = D3D12_RESOURCE_STATE_COMMON;
+		};
+		std::vector<PendingBufferUpload> m_PendingBufferUploads;
+		void RecordBufferUploadNow(ID3D12Resource* dstResource, ComPtr<ID3D12Resource> stagingResource, UINT64 byteSize, D3D12_RESOURCE_STATES afterState);
+		void FlushPendingBufferUploads();
+
+		// --- MeshField 用 GPU 事前ベイク（サイズキー LRU キャッシュ）---
+		enum class FieldReadbackState {
+			None,
+			Recording,
+			Submitted,
+			Ready
+		};
+		struct FieldBakeEntry {
+			int                                numVertexX = 0;
+			int                                numVertexY = 0;
+			FieldBakeParams                    params{};
+			std::unique_ptr<RENDER_TARGET>     heightMap;
+			std::unique_ptr<RENDER_TARGET>     normalMap;
+			ComPtr<ID3D12Resource>             readbackBuffer;
+			D3D12_PLACED_SUBRESOURCE_FOOTPRINT readbackFootprint{};
+			UINT64                             readbackSize = 0;
+			FieldReadbackState                 readbackState = FieldReadbackState::None;
+			UINT64                             readbackFenceValue = 0;
+			std::vector<DirectX::XMFLOAT2>     minMaxCells;
+			bool                               baked = false;
+			bool                               pending = false;
+			uint64_t                           lastUsedTick = 0;
+		};
+		static constexpr size_t kMaxFieldBakeCacheEntries = 8;
+		static uint64_t MakeFieldBakeKey(int numVertexX, int numVertexY, const FieldBakeParams& params);
+		void DeferReleaseFieldBakeEntry(FieldBakeEntry& entry);
+		void ExecuteFieldBake(FieldBakeEntry& entry);
+		void ExecutePendingFieldBakes();
+		void PollFieldBakeReadbacks();
+
+		std::unique_ptr<RENDER_TARGET>               m_FieldMinMaxMidRT;
+		std::unique_ptr<RENDER_TARGET>               m_FieldMinMaxRT;
+		std::unordered_map<uint64_t, FieldBakeEntry> m_FieldBakeCache;
+		uint64_t                                     m_FieldBakeUseCounter = 0;
+		uint64_t                                     m_FieldBakeLastActiveKey = 0;
+		bool                                         m_FieldBakePsoMissing = false;
 	};
 
 #pragma endregion RenderManager

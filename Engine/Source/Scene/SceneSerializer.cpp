@@ -171,8 +171,15 @@ namespace EngineCore::Scene {
 				out << YAML::Key << "shadowFar" << YAML::Value << light->GetShadowFar();
 			}
 			else if (const auto* meshField = dynamic_cast<const General::MeshField*>(component)) {
+				const auto& terrain = meshField->GetTerrainParams();
 				out << YAML::Key << "numVertexX" << YAML::Value << meshField->GetNumVertexX();
 				out << YAML::Key << "numVertexY" << YAML::Value << meshField->GetNumVertexY();
+				out << YAML::Key << "lodDistanceScale" << YAML::Value << meshField->GetLodDistanceScale();
+				out << YAML::Key << "terrainSeed" << YAML::Value << terrain.seed;
+				out << YAML::Key << "terrainNoiseScale" << YAML::Value << terrain.noiseScale;
+				out << YAML::Key << "terrainHeightScale" << YAML::Value << terrain.heightScale;
+				out << YAML::Key << "terrainOctaves" << YAML::Value << terrain.octaves;
+				out << YAML::Key << "terrainInvertHeight" << YAML::Value << terrain.invertHeight;
 			}
 			else if (const auto* meshFilter = dynamic_cast<const General::MeshFilter*>(component)) {
 				if (const VertexData* vd = meshFilter->GetVertexData()) {
@@ -312,6 +319,34 @@ namespace EngineCore::Scene {
 			else if (auto* meshField = dynamic_cast<General::MeshField*>(component)) {
 				const int nx = compNode["numVertexX"] ? compNode["numVertexX"].as<int>() : meshField->GetNumVertexX();
 				const int ny = compNode["numVertexY"] ? compNode["numVertexY"].as<int>() : meshField->GetNumVertexY();
+				if (compNode["lodDistanceScale"] && compNode["lodDistanceScale"].IsScalar()) {
+					meshField->SetLodDistanceScale(compNode["lodDistanceScale"].as<float>());
+				}
+				General::FieldTerrainParams terrain = meshField->GetTerrainParams();
+				bool hasTerrainParams = false;
+				if (compNode["terrainSeed"] && compNode["terrainSeed"].IsScalar()) {
+					terrain.seed = compNode["terrainSeed"].as<int>();
+					hasTerrainParams = true;
+				}
+				if (compNode["terrainNoiseScale"] && compNode["terrainNoiseScale"].IsScalar()) {
+					terrain.noiseScale = compNode["terrainNoiseScale"].as<float>();
+					hasTerrainParams = true;
+				}
+				if (compNode["terrainHeightScale"] && compNode["terrainHeightScale"].IsScalar()) {
+					terrain.heightScale = compNode["terrainHeightScale"].as<float>();
+					hasTerrainParams = true;
+				}
+				if (compNode["terrainOctaves"] && compNode["terrainOctaves"].IsScalar()) {
+					terrain.octaves = compNode["terrainOctaves"].as<int>();
+					hasTerrainParams = true;
+				}
+				if (compNode["terrainInvertHeight"] && compNode["terrainInvertHeight"].IsScalar()) {
+					terrain.invertHeight = compNode["terrainInvertHeight"].as<bool>();
+					hasTerrainParams = true;
+				}
+				if (hasTerrainParams) {
+					meshField->SetTerrainParams(terrain);
+				}
 				meshField->CreateMesh(nx, ny);
 			}
 			else if (auto* meshFilter = dynamic_cast<General::MeshFilter*>(component)) {

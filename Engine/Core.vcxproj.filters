@@ -319,12 +319,16 @@
     <ClInclude Include="Source\Utility\Profiler.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
+    <ClInclude Include="Source\Utility\Frustum.h">
+      <Filter>ヘッダー ファイル</Filter>
+    </ClInclude>
     <ClInclude Include="Source\Render\GpuProfiler.h">
       <Filter>ヘッダー ファイル</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="Shader\Field.hlsl" />
+    <FxCompile Include="Shader\FieldBake.hlsl" />
     <FxCompile Include="Shader\Water.hlsl" />
   </ItemGroup>
 </Project>

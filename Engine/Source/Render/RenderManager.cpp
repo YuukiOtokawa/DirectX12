@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <sstream>
@@ -111,6 +113,8 @@ void RenderManager::Init(HWND hWnd)
 	m_GraphicsCommandList = m_GraphicsDevice.GetGraphicsCommandList();
 	m_GraphicsCommandAllocator[0] = m_GraphicsDevice.GetCommandAllocator(0);
 	m_GraphicsCommandAllocator[1] = m_GraphicsDevice.GetCommandAllocator(1);
+	// CreateCommandList は記録可能（オープン）状態で返る
+	m_IsCommandListOpen = true;
 
 	m_RTIndex = m_SwapChain->GetCurrentBackBufferIndex();
 
@@ -152,8 +156,8 @@ void RenderManager::Init(HWND hWnd)
 	// RootSignature
 	{
 
-		D3D12_ROOT_PARAMETER		rootParameters[15]{};
-		D3D12_DESCRIPTOR_RANGE		range[15]{};
+		D3D12_ROOT_PARAMETER		rootParameters[17]{};
+		D3D12_DESCRIPTOR_RANGE		range[17]{};
 
 
 		// ConstantBuffer
@@ -231,8 +235,40 @@ void RenderManager::Init(HWND hWnd)
 			rootParameters[i].DescriptorTable.NumDescriptorRanges = 1;
 			rootParameters[i].DescriptorTable.pDescriptorRanges = &range[i];
 		}
-		static_assert((unsigned int)TEXTURE_TYPE::NOISE_3D == (unsigned int)CONSTANT_TYPE::FRAME + 1, "NOISE_3D はルートパラメータの末尾に置く");
-		static_assert((unsigned int)TEXTURE_TYPE::NOISE_3D + 1 == 15, "rootParameters の要素数と合わせる");
+		static_assert((unsigned int)TEXTURE_TYPE::NOISE_3D == (unsigned int)CONSTANT_TYPE::FRAME + 1, "NOISE_3D は FRAME の次に置く");
+
+
+		// MeshField 用ハイトマップ (t9)。VS/PS 両方から参照するため VISIBILITY_ALL（TEXTURE_TYPE::FIELD_HEIGHT = 15）
+		{
+			unsigned int i = (unsigned int)TEXTURE_TYPE::FIELD_HEIGHT;
+			range[i].NumDescriptors = 1;
+			range[i].BaseShaderRegister = 9;
+			range[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+			range[i].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+
+			rootParameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			rootParameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+			rootParameters[i].DescriptorTable.NumDescriptorRanges = 1;
+			rootParameters[i].DescriptorTable.pDescriptorRanges = &range[i];
+		}
+		static_assert((unsigned int)TEXTURE_TYPE::FIELD_HEIGHT == (unsigned int)TEXTURE_TYPE::NOISE_3D + 1, "FIELD_HEIGHT は NOISE_3D の次に置く");
+
+
+		// MeshField 用ローカル法線マップ (t10)。PS から参照するため VISIBILITY_PIXEL（TEXTURE_TYPE::FIELD_NORMAL = 16）
+		{
+			unsigned int i = (unsigned int)TEXTURE_TYPE::FIELD_NORMAL;
+			range[i].NumDescriptors = 1;
+			range[i].BaseShaderRegister = 10;
+			range[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+			range[i].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+
+			rootParameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			rootParameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+			rootParameters[i].DescriptorTable.NumDescriptorRanges = 1;
+			rootParameters[i].DescriptorTable.pDescriptorRanges = &range[i];
+		}
+		static_assert((unsigned int)TEXTURE_TYPE::FIELD_NORMAL == (unsigned int)TEXTURE_TYPE::FIELD_HEIGHT + 1, "FIELD_NORMAL は FIELD_HEIGHT の次に置く");
+		static_assert((unsigned int)TEXTURE_TYPE::FIELD_NORMAL + 1 == 17, "rootParameters の要素数と合わせる");
 
 
 		// StaticSampler
@@ -387,6 +423,19 @@ void RenderManager::Init(HWND hWnd)
 		m_PipelineState["SkyCloudComposite"] = CreatePipeline(compositeShader.c_str(), hdrFormats, _countof(hdrFormats), RenderPassType::PostProcess, "vtx", "pix");
 	}
 
+	// FieldBake : MeshField 用ハイトマップ(R32F)・法線マップ(RGBA8)・縮小 min/max(RG32F) の GPU ベイク用 PSO
+	{
+		const std::string fieldBakeShader = EngineCore::ResourcePath::Shader("FieldBake.hlsl");
+		DXGI_FORMAT heightFormats[] = { DXGI_FORMAT_R32_FLOAT };
+		DXGI_FORMAT normalFormats[] = { DXGI_FORMAT_R8G8B8A8_UNORM };
+		DXGI_FORMAT minMaxFormats[] = { DXGI_FORMAT_R32G32_FLOAT };
+
+		m_PipelineState["FieldBakeHeight"]      = CreatePipeline(fieldBakeShader.c_str(), heightFormats, _countof(heightFormats), RenderPassType::PostProcess, "vtx", "pixHeight");
+		m_PipelineState["FieldBakeNormal"]      = CreatePipeline(fieldBakeShader.c_str(), normalFormats, _countof(normalFormats), RenderPassType::PostProcess, "vtx", "pixNormal");
+		m_PipelineState["FieldBakeMinMaxMid"]   = CreatePipeline(fieldBakeShader.c_str(), minMaxFormats, _countof(minMaxFormats), RenderPassType::PostProcess, "vtx", "pixMinMaxMid");
+		m_PipelineState["FieldBakeMinMaxFinal"] = CreatePipeline(fieldBakeShader.c_str(), minMaxFormats, _countof(minMaxFormats), RenderPassType::PostProcess, "vtx", "pixMinMaxFinal");
+	}
+
 	// 製品はログウィンドウがなく、GameView をこの PSO でしか表示できない。作れなければ何も映らないので終了する
 	if (EngineCore::ResourcePath::GetLayout() == EngineCore::ResourcePath::Layout::Distribution && !m_PipelineState["ScreenToBackBuffer"]) {
 		throw std::runtime_error("Failed to create the ScreenToBackBuffer pipeline (Screen.hlsl)");
@@ -453,9 +502,31 @@ void RenderManager::DrawGeometryBegin() {
 	// マテリアルテクスチャ（space1）の初期化を保証（初回のみ実行）
 	EnsureMaterialTextureSetup();
 
+	// コマンドリスト未オープン時に積まれた静的 VB/IB の転送を、描画前に一括記録する
+	FlushPendingBufferUploads();
+
+	// 完了済みのハイトマップ min/max リードバックがあれば CPU キャッシュへ反映する
+	PollFieldBakeReadbacks();
+
+	// 保留中の MeshField GPU ベイクがあれば、メインパスの RTV/Viewport 設定前に実行する
+	ExecutePendingFieldBakes();
+
 	// 3D ノイズ（t8）。ルートシグネチャを設定し直すとバインドが消えるので、b4 と同じくパスごとにここでバインドする
 	if (m_NoiseTexture3D) {
 		SetTexture(TEXTURE_TYPE::NOISE_3D, m_NoiseTexture3D.get());
+	}
+
+	// MeshField 用ベイク済みハイトマップ（t9）・法線マップ（t10）。既定として直近アクティブサイズまたはダミーをバインドする
+	// （個別の MeshField 描画時は MeshRenderer 側から BindBakedFieldTextures で対応サイズを再バインドする）
+	if (m_FieldBakeLastActiveKey != 0) {
+		auto it = m_FieldBakeCache.find(m_FieldBakeLastActiveKey);
+		if (it != m_FieldBakeCache.end()) {
+			BindBakedFieldTextures(it->second.numVertexX, it->second.numVertexY, it->second.params);
+		} else {
+			BindBakedFieldTextures(0, 0);
+		}
+	} else {
+		BindBakedFieldTextures(0, 0);
 	}
 
 	// 定数バッファリングのリセットはここでは行わない。
@@ -613,6 +684,8 @@ void RenderManager::DrawGeometryBegin() {
 // DrawGeometryBegin(SHADOW_BUFFER)の後、カスケードごとに呼ぶ。
 void RenderManager::BeginShadowCascade(unsigned int cascadeIndex)
 {
+	m_CurrentShadowCascade = cascadeIndex;
+
 	RENDER_TARGET* shadowMapBuffer = m_RenderTargetManager.GetShadowMapBuffer();
 	D3D12_CPU_DESCRIPTOR_HANDLE shadowDepthHandle = m_RenderTargetManager.GetShadowDepthBufferHandle();
 
@@ -1369,14 +1442,25 @@ void RenderManager::FrameEnd() {
 		PROFILE_CPU_SCOPE("ExecuteCommandList");
 		HRESULT hr = m_GraphicsCommandList->Close();
 		Log::ThrowIfFailed(hr, "Command list Close failed");
+		m_IsCommandListOpen = false;
 
 		ID3D12CommandList* const command_lists[1] = { m_GraphicsCommandList.Get() };
 		m_CommandQueue->ExecuteCommandLists(1, command_lists);
+		m_HasRecordedUploads = false;
 
 		// Increment global fence value and signal it for the current back buffer
 		m_FenceValue++;
 		m_CommandQueue->Signal(m_Fence.Get(), m_FenceValue);
 		m_Frame[m_RTIndex] = m_FenceValue;
+
+		// このフレームで記録したハイトマップ min/max リードバックに完了待ちフェンス値を紐付ける
+		for (auto& kv : m_FieldBakeCache) {
+			FieldBakeEntry& entry = kv.second;
+			if (entry.readbackState == FieldReadbackState::Recording) {
+				entry.readbackFenceValue = m_FenceValue;
+				entry.readbackState = FieldReadbackState::Submitted;
+			}
+		}
 	}
 
 	// Swap buffers and wait for the target back buffer's GPU completion
@@ -1406,6 +1490,9 @@ void RenderManager::FrameEnd() {
 		m_PendingReleaseTextures.ReleaseCompleted(completedValue);
 		m_PendingReleaseObjects.ReleaseCompleted(completedValue);
 
+		// 完了済みのハイトマップ min/max リードバックを CPU キャッシュへ取り込む
+		PollFieldBakeReadbacks();
+
 		if (m_GpuProfilerEnabled) {
 			m_GpuProfiler.CollectResults(m_RTIndex);
 		}
@@ -1419,11 +1506,15 @@ void RenderManager::FrameEnd() {
 
 	hr = m_GraphicsCommandList->Reset(m_GraphicsCommandAllocator[m_RTIndex].Get(), m_PipelineState["Deferred"].Get());
 	Log::ThrowIfFailed(hr, "Command list Reset failed");
+	m_IsCommandListOpen = true;
 	m_LastBoundPSO = m_PipelineState["Deferred"].Get();
 
 	// このバッファ(m_RTIndex)を使う前フレームのGPU実行はフェンスで完了済みなので、
 	// ここで1回だけ定数バッファリングを巻き戻す（フレーム内の全パスで共有）
 	m_ConstantBufferRing.ResetFrame(m_RTIndex);
+
+	// コマンドリスト未オープン時に積まれた静的 VB/IB の転送を Reset 直後に消化する
+	FlushPendingBufferUploads();
 }
 
 // source（GAME_VIEW / SCENE_VIEW）の内容をバックバッファ全面に拡縮して描く。
@@ -1468,7 +1559,11 @@ void RenderManager::DrawScreen()
 
 std::unique_ptr<TEXTURE> RenderManager::LoadTexture(const char* FileName)
 {
-	return TextureLoader::Load(m_Device.Get(), m_GraphicsCommandList.Get(), m_SRVAllocator, FileName);
+	auto texture = TextureLoader::Load(m_Device.Get(), m_GraphicsCommandList.Get(), m_SRVAllocator, FileName);
+	if (texture && m_IsCommandListOpen) {
+		m_HasRecordedUploads = true;
+	}
+	return texture;
 }
 
 
@@ -1620,6 +1715,14 @@ ComPtr<ID3D12PipelineState> RenderManager::CreatePipeline(const char* ShaderFile
 			pipelineStateDesc.BlendState.RenderTarget[i].BlendEnable = TRUE;
 			pipelineStateDesc.BlendState.RenderTarget[i].SrcBlend = D3D12_BLEND_SRC_ALPHA;
 			pipelineStateDesc.BlendState.RenderTarget[i].DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+			pipelineStateDesc.BlendState.RenderTarget[i].BlendOp = D3D12_BLEND_OP_ADD;
+			pipelineStateDesc.BlendState.RenderTarget[i].SrcBlendAlpha = D3D12_BLEND_ONE;
+			pipelineStateDesc.BlendState.RenderTarget[i].DestBlendAlpha = D3D12_BLEND_ZERO;
+			pipelineStateDesc.BlendState.RenderTarget[i].BlendOpAlpha = D3D12_BLEND_OP_ADD;
+		} else if (passType == RenderPassType::PostProcess) {
+			pipelineStateDesc.BlendState.RenderTarget[i].BlendEnable = FALSE;
+			pipelineStateDesc.BlendState.RenderTarget[i].SrcBlend = D3D12_BLEND_ONE;
+			pipelineStateDesc.BlendState.RenderTarget[i].DestBlend = D3D12_BLEND_ZERO;
 			pipelineStateDesc.BlendState.RenderTarget[i].BlendOp = D3D12_BLEND_OP_ADD;
 			pipelineStateDesc.BlendState.RenderTarget[i].SrcBlendAlpha = D3D12_BLEND_ONE;
 			pipelineStateDesc.BlendState.RenderTarget[i].DestBlendAlpha = D3D12_BLEND_ZERO;
@@ -1839,10 +1942,11 @@ std::unique_ptr<TEXTURE> RenderManager::CreateSolidTexture(const uint8_t (&pixel
 	UpdateSubresources(m_GraphicsCommandList.Get(), texture->Resource.Get(), upload.Get(),
 		0, 0, 1, &sub);
 
+	// VS（t9 未ベイク時のダミー等）からも安全にサンプルできるよう ALL_SHADER_RESOURCE へ遷移する
 	auto trans = CD3DX12_RESOURCE_BARRIER::Transition(
 		texture->Resource.Get(),
 		D3D12_RESOURCE_STATE_COPY_DEST,
-		D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
 	m_GraphicsCommandList->ResourceBarrier(1, &trans);
 
 	texture->SRVIndex = CreateShaderResourceView(texture->Resource.Get());
@@ -2031,9 +2135,13 @@ void RenderManager::EnsureMaterialTextureSetup()
 	const uint8_t white[4] = { 255, 255, 255, 255 };
 	m_WhiteTexture = CreateSolidTexture(white, m_WhiteUpload);
 
-	// 黒（環境マップがないときに環境光を足さない）
+	// 黒（環境マップがないときに環境光を足さない・未ベイクハイトマップの 0.0 ダミー兼用）
 	const uint8_t black[4] = { 0, 0, 0, 255 };
 	m_BlackTexture = CreateSolidTexture(black, m_BlackUpload);
+
+	// フラット上向き法線 (0, 1, 0) を N*0.5+0.5 で格納したダミー（未ベイク法線マップ用）
+	const uint8_t flatNormal[4] = { 128, 255, 128, 255 };
+	m_FlatNormalTexture = CreateSolidTexture(flatNormal, m_FlatNormalUpload);
 
 	// 3D ノイズ（t8）
 	m_NoiseTexture3D = CreateNoiseTexture3D(m_NoiseUpload);
@@ -2147,9 +2255,49 @@ bool RenderManager::SetConstant(CONSTANT_TYPE Type, const void* Constant, unsign
 	if (!Constant || !IsValidConstantSize(Size)) {
 		return false;
 	}
+
+	// 現在描画中のビュー／ライト行列を保存する（定数バッファには HLSL 用に転置済み行列が入るため、転置を戻して標準規約で保持）
+	if (Type == CONSTANT_TYPE::CAMERA && Size >= sizeof(CAMERA_CONSTANT)) {
+		const auto* cam = static_cast<const CAMERA_CONSTANT*>(Constant);
+		// SpriteRenderer 等の 2D 正射影カメラ（Position.w == 0）で 3D カメラ状態を上書きしない
+		if (cam->Position.w != 0.0f) {
+			XMStoreFloat4x4(&m_CurrentViewMatrix, XMMatrixTranspose(XMLoadFloat4x4(&cam->View)));
+			XMStoreFloat4x4(&m_CurrentProjectionMatrix, XMMatrixTranspose(XMLoadFloat4x4(&cam->Projection)));
+			m_CurrentCameraPosition = DirectX::XMFLOAT3(cam->Position.x, cam->Position.y, cam->Position.z);
+		}
+	} else if (Type == CONSTANT_TYPE::ENV && Size >= sizeof(ENV_CONSTANT)) {
+		const auto* env = static_cast<const ENV_CONSTANT*>(Constant);
+		XMStoreFloat4x4(&m_CurrentLightViewMatrix, XMMatrixTranspose(XMLoadFloat4x4(&env->LightView)));
+		XMStoreFloat4x4(&m_CurrentLightProjectionMatrix, XMMatrixTranspose(XMLoadFloat4x4(&env->LightProjection)));
+	}
+
 	D3D12_GPU_DESCRIPTOR_HANDLE handle = m_ConstantBufferRing.Write(m_RTIndex, Constant, Size);
 	m_GraphicsCommandList->SetGraphicsRootDescriptorTable((unsigned int)Type, handle);
 	return true;
+}
+
+DirectX::XMMATRIX RenderManager::GetCurrentViewProjection() const
+{
+	return DirectX::XMMatrixMultiply(
+		DirectX::XMLoadFloat4x4(&m_CurrentViewMatrix),
+		DirectX::XMLoadFloat4x4(&m_CurrentProjectionMatrix));
+}
+
+DirectX::XMFLOAT3 RenderManager::GetCurrentCameraPosition() const
+{
+	return m_CurrentCameraPosition;
+}
+
+DirectX::XMMATRIX RenderManager::GetCurrentLightViewProjection() const
+{
+	return DirectX::XMMatrixMultiply(
+		DirectX::XMLoadFloat4x4(&m_CurrentLightViewMatrix),
+		DirectX::XMLoadFloat4x4(&m_CurrentLightProjectionMatrix));
+}
+
+unsigned int RenderManager::GetCurrentShadowCascade() const
+{
+	return m_CurrentShadowCascade;
 }
 
 
@@ -2214,6 +2362,110 @@ std::unique_ptr<VERTEX_BUFFER> RenderManager::CreateVertexBuffer(unsigned int St
 	return std::move(vertexBuffer);
 }
 
+void RenderManager::RecordBufferUploadNow(ID3D12Resource* dstResource, ComPtr<ID3D12Resource> stagingResource, UINT64 byteSize, D3D12_RESOURCE_STATES afterState)
+{
+	// DEFAULT バッファは COMMON で作成されており、CopyBufferRegion により暗黙的に COPY_DEST へ昇格する
+	m_GraphicsCommandList->CopyBufferRegion(dstResource, 0, stagingResource.Get(), 0, byteSize);
+
+	auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(
+		dstResource,
+		D3D12_RESOURCE_STATE_COPY_DEST,
+		afterState);
+	m_GraphicsCommandList->ResourceBarrier(1, &barrier);
+
+	// GPU がコピーを完了するまで転送元・転送先リソースの両方を保持する
+	struct UploadResourcesHolder {
+		ComPtr<ID3D12Resource> dst;
+		ComPtr<ID3D12Resource> staging;
+	};
+	auto holder = std::make_shared<UploadResourcesHolder>();
+	holder->dst = dstResource;
+	holder->staging = std::move(stagingResource);
+	DeferRelease(std::move(holder));
+	m_HasRecordedUploads = true;
+}
+
+void RenderManager::FlushPendingBufferUploads()
+{
+	if (!m_IsCommandListOpen || m_PendingBufferUploads.empty()) {
+		return;
+	}
+
+	auto uploads = std::move(m_PendingBufferUploads);
+	m_PendingBufferUploads.clear();
+
+	for (auto& upload : uploads) {
+		if (!upload.dstResource || !upload.stagingResource || upload.size == 0) {
+			continue;
+		}
+		RecordBufferUploadNow(upload.dstResource.Get(), std::move(upload.stagingResource), upload.size, upload.afterState);
+	}
+}
+
+std::unique_ptr<VERTEX_BUFFER> RenderManager::CreateStaticVertexBuffer(unsigned int Stride, unsigned int Count, const void* Data)
+{
+	if (Stride == 0 || Count == 0 || !Data) {
+		Log::Write(Log::Level::Error, "Failed to create static vertex buffer: invalid arguments (stride " + std::to_string(Stride) + ", count " + std::to_string(Count) + ")");
+		return nullptr;
+	}
+
+	const UINT64 byteSize = static_cast<UINT64>(Stride) * static_cast<UINT64>(Count);
+	auto vertexBuffer = std::make_unique<VERTEX_BUFFER>();
+
+	auto defaultProp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+	auto bufDesc = CD3DX12_RESOURCE_DESC::Buffer(byteSize);
+	HRESULT hr = m_Device->CreateCommittedResource(
+		&defaultProp,
+		D3D12_HEAP_FLAG_NONE,
+		&bufDesc,
+		D3D12_RESOURCE_STATE_COMMON,
+		nullptr,
+		IID_PPV_ARGS(&vertexBuffer->Resource));
+	if (FAILED(hr)) {
+		Log::Write(Log::Level::Error, "Failed to create static vertex buffer (count " + std::to_string(Count) + ") " + Log::FormatHresult(hr));
+		return nullptr;
+	}
+
+	ComPtr<ID3D12Resource> staging;
+	auto uploadProp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+	hr = m_Device->CreateCommittedResource(
+		&uploadProp,
+		D3D12_HEAP_FLAG_NONE,
+		&bufDesc,
+		D3D12_RESOURCE_STATE_GENERIC_READ,
+		nullptr,
+		IID_PPV_ARGS(&staging));
+	if (FAILED(hr)) {
+		Log::Write(Log::Level::Error, "Failed to create static vertex staging buffer (count " + std::to_string(Count) + ") " + Log::FormatHresult(hr));
+		return nullptr;
+	}
+
+	void* mapped = nullptr;
+	D3D12_RANGE readRange{ 0, 0 };
+	hr = staging->Map(0, &readRange, &mapped);
+	if (FAILED(hr)) {
+		Log::Write(Log::Level::Error, "Failed to map static vertex staging buffer " + Log::FormatHresult(hr));
+		return nullptr;
+	}
+	memcpy(mapped, Data, static_cast<size_t>(byteSize));
+	staging->Unmap(0, nullptr);
+
+	if (m_IsCommandListOpen) {
+		RecordBufferUploadNow(vertexBuffer->Resource.Get(), std::move(staging), byteSize, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+	} else {
+		m_PendingBufferUploads.push_back(PendingBufferUpload{
+			vertexBuffer->Resource,
+			std::move(staging),
+			byteSize,
+			D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+		});
+	}
+
+	vertexBuffer->Stride = Stride;
+	vertexBuffer->Size = Count;
+	return vertexBuffer;
+}
+
 void RenderManager::SetVertexBuffer(const VERTEX_BUFFER* VertexBuffer)
 {
 
@@ -2258,6 +2510,69 @@ std::unique_ptr<INDEX_BUFFER> RenderManager::CreateIndexBuffer(unsigned int Size
 
 
 	return std::move(indexBuffer);
+}
+
+std::unique_ptr<INDEX_BUFFER> RenderManager::CreateStaticIndexBuffer(unsigned int Count, const unsigned int* Data)
+{
+	if (Count == 0 || !Data) {
+		Log::Write(Log::Level::Error, "Failed to create static index buffer: invalid arguments (count " + std::to_string(Count) + ")");
+		return nullptr;
+	}
+
+	const UINT64 byteSize = static_cast<UINT64>(sizeof(unsigned int)) * static_cast<UINT64>(Count);
+	auto indexBuffer = std::make_unique<INDEX_BUFFER>();
+
+	auto defaultProp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+	auto bufDesc = CD3DX12_RESOURCE_DESC::Buffer(byteSize);
+	HRESULT hr = m_Device->CreateCommittedResource(
+		&defaultProp,
+		D3D12_HEAP_FLAG_NONE,
+		&bufDesc,
+		D3D12_RESOURCE_STATE_COMMON,
+		nullptr,
+		IID_PPV_ARGS(&indexBuffer->Resource));
+	if (FAILED(hr)) {
+		Log::Write(Log::Level::Error, "Failed to create static index buffer (count " + std::to_string(Count) + ") " + Log::FormatHresult(hr));
+		return nullptr;
+	}
+
+	ComPtr<ID3D12Resource> staging;
+	auto uploadProp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+	hr = m_Device->CreateCommittedResource(
+		&uploadProp,
+		D3D12_HEAP_FLAG_NONE,
+		&bufDesc,
+		D3D12_RESOURCE_STATE_GENERIC_READ,
+		nullptr,
+		IID_PPV_ARGS(&staging));
+	if (FAILED(hr)) {
+		Log::Write(Log::Level::Error, "Failed to create static index staging buffer (count " + std::to_string(Count) + ") " + Log::FormatHresult(hr));
+		return nullptr;
+	}
+
+	void* mapped = nullptr;
+	D3D12_RANGE readRange{ 0, 0 };
+	hr = staging->Map(0, &readRange, &mapped);
+	if (FAILED(hr)) {
+		Log::Write(Log::Level::Error, "Failed to map static index staging buffer " + Log::FormatHresult(hr));
+		return nullptr;
+	}
+	memcpy(mapped, Data, static_cast<size_t>(byteSize));
+	staging->Unmap(0, nullptr);
+
+	if (m_IsCommandListOpen) {
+		RecordBufferUploadNow(indexBuffer->Resource.Get(), std::move(staging), byteSize, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+	} else {
+		m_PendingBufferUploads.push_back(PendingBufferUpload{
+			indexBuffer->Resource,
+			std::move(staging),
+			byteSize,
+			D3D12_RESOURCE_STATE_INDEX_BUFFER
+		});
+	}
+
+	indexBuffer->Size = Count;
+	return indexBuffer;
 }
 
 void RenderManager::SetIndexBuffer(const INDEX_BUFFER* IndexBuffer)
@@ -2462,7 +2777,16 @@ void EngineCore::Render::RenderManager::ApplyPendingResizes() {
 	bool wasSwapChainResize = m_RenderTargetManager.HasPendingSwapChainResize();
 
 	// Close command list first to release all state cache references
-	m_GraphicsCommandList->Close();
+	HRESULT closeHr = m_GraphicsCommandList->Close();
+	Log::ThrowIfFailed(closeHr, "Command list Close before resize failed");
+	m_IsCommandListOpen = false;
+
+	// Update 中などに静的 VB/IB のコピーが記録されていた場合、破棄せず実行して GPU 完了を待つ
+	if (m_HasRecordedUploads) {
+		ID3D12CommandList* const commandLists[1] = { m_GraphicsCommandList.Get() };
+		m_CommandQueue->ExecuteCommandLists(1, commandLists);
+		m_HasRecordedUploads = false;
+	}
 
 	// Wait for GPU to ensure we can safely reset and recreate swap chain / view resources
 	WaitGPU();
@@ -2486,7 +2810,9 @@ void EngineCore::Render::RenderManager::ApplyPendingResizes() {
 	// Re-reset the command list under the current back buffer index with clean allocator
 	HRESULT hr = m_GraphicsCommandList->Reset(m_GraphicsCommandAllocator[m_RTIndex].Get(), m_PipelineState["Deferred"].Get());
 	Log::ThrowIfFailed(hr, "Command list Reset after resize failed");
+	m_IsCommandListOpen = true;
 	m_LastBoundPSO = m_PipelineState["Deferred"].Get();
+	FlushPendingBufferUploads();
 }
 
 void RenderManager::RecordDrawCall(uint32_t vertexOrIndexCount, D3D_PRIMITIVE_TOPOLOGY topology, bool isFullscreenPass)
@@ -3076,6 +3402,575 @@ void RenderManager::RenderSkyClouds()
 	if (m_DefaultMaterialBlock != Types::INVALID_DESCRIPTOR_INDEX) {
 		SetMaterialTextureTable(m_DefaultMaterialBlock);
 	}
+}
+
+//==================================================
+// MeshField GPU Bake (ハイトマップ・法線マップ・縮小 min/max)
+//==================================================
+
+namespace {
+	constexpr unsigned int kFieldBakeResolution      = 1024;
+	constexpr unsigned int kFieldMinMaxMidResolution = 128;
+	constexpr unsigned int kFieldMinMaxResolution    = 32;
+
+	// FieldBake.hlsl の cbuffer FieldBakeConstantBuffer (b3) と一致する 48 バイト構造体
+	struct FieldBakeConstants {
+		float        FieldDomainSize[2];
+		float        HeightTexelSize[2];
+		unsigned int BakeResolution;
+		unsigned int MidResolution;
+		unsigned int FinalResolution;
+		unsigned int Octaves;
+		float        NoiseOffset[2];
+		float        NoiseScale;
+		float        HeightScale;
+	};
+	static_assert(sizeof(FieldBakeConstants) == 48, "FieldBakeConstants size must be 48 bytes");
+
+	void SeedToNoiseOffset(int seed, float& outOffsetX, float& outOffsetZ) {
+		if (seed == 0) {
+			outOffsetX = 0.0f;
+			outOffsetZ = 0.0f;
+			return;
+		}
+		auto splitmix64 = [](uint64_t x) -> uint64_t {
+			x += 0x9e3779b97f4a7c15ULL;
+			x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+			x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+			return x ^ (x >> 31);
+		};
+		const uint64_t h1 = splitmix64(static_cast<uint64_t>(static_cast<uint32_t>(seed)) ^ 0x517cc1b727220a95ULL);
+		const uint64_t h2 = splitmix64(h1 ^ 0x9e3779b97f4a7c15ULL);
+		// [-500, +500] の決定論的な 2D オフセットへ写像（原点バイアスを回避しつつ float 精度を保つ）
+		constexpr double kScale = 1.0 / 16777216.0; // 2^24
+		const double u1 = static_cast<double>(h1 & 0xFFFFFFULL) * kScale;
+		const double u2 = static_cast<double>(h2 & 0xFFFFFFULL) * kScale;
+		outOffsetX = static_cast<float>((u1 * 2.0 - 1.0) * 500.0);
+		outOffsetZ = static_cast<float>((u2 * 2.0 - 1.0) * 500.0);
+	}
+}
+
+uint64_t RenderManager::MakeFieldBakeKey(int numVertexX, int numVertexY, const FieldBakeParams& params)
+{
+	auto mix = [](uint64_t h, uint64_t v) -> uint64_t {
+		h ^= v;
+		h *= 1099511628211ULL;
+		return h;
+	};
+	uint32_t noiseBits = 0;
+	uint32_t heightBits = 0;
+	const float normalizedNoise = (params.noiseScale == 0.0f) ? 0.0f : params.noiseScale;
+	const float normalizedHeight = (params.heightScale == 0.0f) ? 0.0f : params.heightScale;
+	std::memcpy(&noiseBits, &normalizedNoise, sizeof(noiseBits));
+	std::memcpy(&heightBits, &normalizedHeight, sizeof(heightBits));
+
+	uint64_t h = 14695981039346656037ULL;
+	h = mix(h, static_cast<uint32_t>(numVertexX));
+	h = mix(h, static_cast<uint32_t>(numVertexY));
+	h = mix(h, static_cast<uint32_t>(params.seed));
+	h = mix(h, noiseBits);
+	h = mix(h, heightBits);
+	h = mix(h, static_cast<uint32_t>(params.octaves));
+	h = mix(h, params.invertHeight ? 1ULL : 0ULL);
+	return (h == 0) ? 1ULL : h;
+}
+
+void RenderManager::DeferReleaseFieldBakeEntry(FieldBakeEntry& entry)
+{
+	if (entry.heightMap) {
+		std::shared_ptr<RENDER_TARGET> holder(std::move(entry.heightMap));
+		DeferRelease(std::move(holder));
+	}
+	if (entry.normalMap) {
+		std::shared_ptr<RENDER_TARGET> holder(std::move(entry.normalMap));
+		DeferRelease(std::move(holder));
+	}
+	if (entry.readbackBuffer) {
+		auto holder = std::make_shared<ComPtr<ID3D12Resource>>(std::move(entry.readbackBuffer));
+		DeferRelease(std::move(holder));
+	}
+}
+
+void RenderManager::EnsureFieldBaked(int numVertexX, int numVertexY, const FieldBakeParams& params, bool forceRebake)
+{
+	if (m_FieldBakePsoMissing || numVertexX < 2 || numVertexY < 2) {
+		return;
+	}
+
+	const uint64_t key = MakeFieldBakeKey(numVertexX, numVertexY, params);
+	auto it = m_FieldBakeCache.find(key);
+	if (it != m_FieldBakeCache.end()) {
+		FieldBakeEntry& existing = it->second;
+		existing.lastUsedTick = ++m_FieldBakeUseCounter;
+		const bool exactMatch =
+			existing.numVertexX == numVertexX &&
+			existing.numVertexY == numVertexY &&
+			existing.params == params;
+		if (!exactMatch || forceRebake) {
+			existing.numVertexX = numVertexX;
+			existing.numVertexY = numVertexY;
+			existing.params = params;
+			existing.baked = false;
+			existing.pending = true;
+			existing.readbackState = FieldReadbackState::None;
+			existing.minMaxCells.clear();
+		} else if (!existing.baked && !existing.pending) {
+			existing.pending = true;
+		}
+		m_FieldBakeLastActiveKey = key;
+		return;
+	}
+
+	// キャッシュ上限超過時は LRU 最小使用エントリを安全に遅延解放して追い出す
+	if (m_FieldBakeCache.size() >= kMaxFieldBakeCacheEntries) {
+		auto victim = m_FieldBakeCache.end();
+		for (auto cand = m_FieldBakeCache.begin(); cand != m_FieldBakeCache.end(); ++cand) {
+			if (cand->second.pending || cand->second.readbackState == FieldReadbackState::Recording) {
+				continue;
+			}
+			if (victim == m_FieldBakeCache.end() || cand->second.lastUsedTick < victim->second.lastUsedTick) {
+				victim = cand;
+			}
+		}
+		if (victim == m_FieldBakeCache.end()) {
+			for (auto cand = m_FieldBakeCache.begin(); cand != m_FieldBakeCache.end(); ++cand) {
+				if (victim == m_FieldBakeCache.end() || cand->second.lastUsedTick < victim->second.lastUsedTick) {
+					victim = cand;
+				}
+			}
+		}
+		if (victim != m_FieldBakeCache.end()) {
+			if (m_FieldBakeLastActiveKey == victim->first) {
+				m_FieldBakeLastActiveKey = 0;
+			}
+			DeferReleaseFieldBakeEntry(victim->second);
+			m_FieldBakeCache.erase(victim);
+		}
+	}
+
+	FieldBakeEntry entry{};
+	entry.numVertexX = numVertexX;
+	entry.numVertexY = numVertexY;
+	entry.params = params;
+	entry.pending = true;
+	entry.baked = false;
+	entry.lastUsedTick = ++m_FieldBakeUseCounter;
+	m_FieldBakeCache.emplace(key, std::move(entry));
+	m_FieldBakeLastActiveKey = key;
+}
+
+void RenderManager::BindBakedFieldTextures(int numVertexX, int numVertexY, const FieldBakeParams& params)
+{
+	if (!m_IsCommandListOpen) {
+		return;
+	}
+
+	FieldBakeEntry* entry = nullptr;
+	if (numVertexX >= 2 && numVertexY >= 2) {
+		const uint64_t key = MakeFieldBakeKey(numVertexX, numVertexY, params);
+		auto it = m_FieldBakeCache.find(key);
+		if (it != m_FieldBakeCache.end() &&
+			it->second.numVertexX == numVertexX &&
+			it->second.numVertexY == numVertexY &&
+			it->second.params == params) {
+			entry = &it->second;
+			entry->lastUsedTick = ++m_FieldBakeUseCounter;
+			m_FieldBakeLastActiveKey = key;
+		}
+	}
+
+	if (entry && entry->baked && entry->heightMap) {
+		SetTexture(TEXTURE_TYPE::FIELD_HEIGHT, entry->heightMap.get());
+	} else if (m_BlackTexture) {
+		SetTexture(TEXTURE_TYPE::FIELD_HEIGHT, m_BlackTexture.get());
+	}
+
+	if (entry && entry->baked && entry->normalMap) {
+		SetTexture(TEXTURE_TYPE::FIELD_NORMAL, entry->normalMap.get());
+	} else if (m_FlatNormalTexture) {
+		SetTexture(TEXTURE_TYPE::FIELD_NORMAL, m_FlatNormalTexture.get());
+	} else if (m_WhiteTexture) {
+		SetTexture(TEXTURE_TYPE::FIELD_NORMAL, m_WhiteTexture.get());
+	}
+}
+
+void RenderManager::ExecutePendingFieldBakes()
+{
+	if (!m_IsCommandListOpen || m_FieldBakePsoMissing) {
+		return;
+	}
+
+	bool hasPending = false;
+	for (const auto& kv : m_FieldBakeCache) {
+		if (kv.second.pending) {
+			hasPending = true;
+			break;
+		}
+	}
+	if (!hasPending) {
+		return;
+	}
+
+	for (const char* psoName : { "FieldBakeHeight", "FieldBakeNormal", "FieldBakeMinMaxMid", "FieldBakeMinMaxFinal" }) {
+		auto it = m_PipelineState.find(psoName);
+		if (it == m_PipelineState.end() || !it->second) {
+			Log::Write(Log::Level::Error, std::string("Field bake skipped: missing PSO ") + psoName);
+			m_FieldBakePsoMissing = true;
+			for (auto& kv : m_FieldBakeCache) {
+				if (kv.second.pending) {
+					kv.second.pending = false;
+				}
+			}
+			return;
+		}
+	}
+
+	// ベイクのフルスクリーンパスがフレーム描画統計へ混入しないよう一時抑止し、GPU プロファイラ上では独立スコープとして記録する
+	struct ScopedFieldBakeMetrics {
+		RenderManager* self;
+		bool prevStatsEnabled;
+		explicit ScopedFieldBakeMetrics(RenderManager* rm)
+			: self(rm), prevStatsEnabled(rm->m_RenderStats.IsEnabled())
+		{
+			self->m_RenderStats.SetEnabled(false);
+			self->BeginGpuScope("FieldBake");
+		}
+		~ScopedFieldBakeMetrics()
+		{
+			self->EndGpuScope();
+			self->m_RenderStats.SetEnabled(prevStatsEnabled);
+		}
+	};
+	ScopedFieldBakeMetrics scopedMetrics(this);
+
+	for (auto& kv : m_FieldBakeCache) {
+		if (kv.second.pending) {
+			ExecuteFieldBake(kv.second);
+		}
+	}
+}
+
+void RenderManager::ExecuteFieldBake(FieldBakeEntry& entry)
+{
+	if (!entry.pending || !m_IsCommandListOpen) {
+		return;
+	}
+
+	// エントリ固有のハイト・法線 RT を初回のみ生成
+	if (!entry.heightMap) {
+		const FLOAT clearHeight[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		entry.heightMap = RenderTargetFactory::Create(
+			m_Device.Get(), m_SRVAllocator, m_RTVAllocator,
+			kFieldBakeResolution, kFieldBakeResolution,
+			DXGI_FORMAT_R32_FLOAT, clearHeight, 1,
+			D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+	}
+	if (!entry.normalMap) {
+		const FLOAT clearNormal[4] = { 0.5f, 1.0f, 0.5f, 1.0f };
+		entry.normalMap = RenderTargetFactory::Create(
+			m_Device.Get(), m_SRVAllocator, m_RTVAllocator,
+			kFieldBakeResolution, kFieldBakeResolution,
+			DXGI_FORMAT_R8G8B8A8_UNORM, clearNormal, 1,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	}
+
+	// 縮小 min/max 用中間 RT は解像度固定（128 / 32）のため全エントリで共通再利用する
+	if (!m_FieldMinMaxMidRT) {
+		const FLOAT clearMinMax[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		m_FieldMinMaxMidRT = RenderTargetFactory::Create(
+			m_Device.Get(), m_SRVAllocator, m_RTVAllocator,
+			kFieldMinMaxMidResolution, kFieldMinMaxMidResolution,
+			DXGI_FORMAT_R32G32_FLOAT, clearMinMax, 1,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	}
+	if (!m_FieldMinMaxRT) {
+		const FLOAT clearMinMax[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		m_FieldMinMaxRT = RenderTargetFactory::Create(
+			m_Device.Get(), m_SRVAllocator, m_RTVAllocator,
+			kFieldMinMaxResolution, kFieldMinMaxResolution,
+			DXGI_FORMAT_R32G32_FLOAT, clearMinMax, 1,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+	}
+
+	// 進行中リードバックとの競合を避けるため、旧リードバックバッファは遅延解放して新規確保する
+	if (entry.readbackBuffer) {
+		auto oldHolder = std::make_shared<ComPtr<ID3D12Resource>>(std::move(entry.readbackBuffer));
+		DeferRelease(std::move(oldHolder));
+	}
+
+	D3D12_RESOURCE_DESC minMaxDesc = m_FieldMinMaxRT->Resource->GetDesc();
+	UINT numRows = 0;
+	UINT64 rowSizeInBytes = 0;
+	UINT64 totalBytes = 0;
+	m_Device->GetCopyableFootprints(&minMaxDesc, 0, 1, 0, &entry.readbackFootprint, &numRows, &rowSizeInBytes, &totalBytes);
+	entry.readbackSize = totalBytes;
+
+	auto readbackProp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+	auto readbackDesc = CD3DX12_RESOURCE_DESC::Buffer(totalBytes);
+	HRESULT hr = m_Device->CreateCommittedResource(
+		&readbackProp,
+		D3D12_HEAP_FLAG_NONE,
+		&readbackDesc,
+		D3D12_RESOURCE_STATE_COPY_DEST,
+		nullptr,
+		IID_PPV_ARGS(&entry.readbackBuffer));
+	if (FAILED(hr)) {
+		Log::Write(Log::Level::Error, "Failed to create Field min/max readback buffer " + Log::FormatHresult(hr));
+	}
+
+	float noiseOffsetX = 0.0f;
+	float noiseOffsetZ = 0.0f;
+	SeedToNoiseOffset(entry.params.seed, noiseOffsetX, noiseOffsetZ);
+
+	FieldBakeConstants cb{};
+	cb.FieldDomainSize[0] = static_cast<float>(entry.numVertexX - 1);
+	cb.FieldDomainSize[1] = static_cast<float>(entry.numVertexY - 1);
+	cb.HeightTexelSize[0] = 1.0f / static_cast<float>(kFieldBakeResolution);
+	cb.HeightTexelSize[1] = 1.0f / static_cast<float>(kFieldBakeResolution);
+	cb.BakeResolution     = kFieldBakeResolution;
+	cb.MidResolution      = kFieldMinMaxMidResolution;
+	cb.FinalResolution    = kFieldMinMaxResolution;
+	cb.Octaves            = static_cast<unsigned int>(std::clamp(entry.params.octaves, 1, 15));
+	cb.NoiseOffset[0]     = noiseOffsetX;
+	cb.NoiseOffset[1]     = noiseOffsetZ;
+	cb.NoiseScale         = entry.params.noiseScale;
+	cb.HeightScale        = entry.params.invertHeight ? -entry.params.heightScale : entry.params.heightScale;
+
+	// --- Pass 1: ハイトマップ生成 (1024x1024, R32_FLOAT) ---
+	{
+		auto toRT = CD3DX12_RESOURCE_BARRIER::Transition(
+			entry.heightMap->Resource.Get(),
+			D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
+			D3D12_RESOURCE_STATE_RENDER_TARGET);
+		m_GraphicsCommandList->ResourceBarrier(1, &toRT);
+
+		D3D12_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(kFieldBakeResolution), static_cast<float>(kFieldBakeResolution), 0.0f, 1.0f };
+		D3D12_RECT     sc{ 0, 0, static_cast<LONG>(kFieldBakeResolution), static_cast<LONG>(kFieldBakeResolution) };
+		m_GraphicsCommandList->RSSetViewports(1, &vp);
+		m_GraphicsCommandList->RSSetScissorRects(1, &sc);
+		m_GraphicsCommandList->OMSetRenderTargets(1, &entry.heightMap->RTVHandle, TRUE, nullptr);
+
+		if (SetPipelineState("FieldBakeHeight")) {
+			SetConstant(CONSTANT_TYPE::SUBSET, &cb, sizeof(cb));
+			DrawScreen();
+		}
+
+		auto toSRV = CD3DX12_RESOURCE_BARRIER::Transition(
+			entry.heightMap->Resource.Get(),
+			D3D12_RESOURCE_STATE_RENDER_TARGET,
+			D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+		m_GraphicsCommandList->ResourceBarrier(1, &toSRV);
+	}
+
+	// Pass 2 / Pass 3a が参照できるよう t9 へベイク済みハイトマップをバインド
+	SetTexture(TEXTURE_TYPE::FIELD_HEIGHT, entry.heightMap.get());
+
+	// --- Pass 2: ローカル法線マップ生成 (1024x1024, R8G8B8A8_UNORM) ---
+	{
+		auto toRT = CD3DX12_RESOURCE_BARRIER::Transition(
+			entry.normalMap->Resource.Get(),
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+			D3D12_RESOURCE_STATE_RENDER_TARGET);
+		m_GraphicsCommandList->ResourceBarrier(1, &toRT);
+
+		D3D12_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(kFieldBakeResolution), static_cast<float>(kFieldBakeResolution), 0.0f, 1.0f };
+		D3D12_RECT     sc{ 0, 0, static_cast<LONG>(kFieldBakeResolution), static_cast<LONG>(kFieldBakeResolution) };
+		m_GraphicsCommandList->RSSetViewports(1, &vp);
+		m_GraphicsCommandList->RSSetScissorRects(1, &sc);
+		m_GraphicsCommandList->OMSetRenderTargets(1, &entry.normalMap->RTVHandle, TRUE, nullptr);
+
+		if (SetPipelineState("FieldBakeNormal")) {
+			SetConstant(CONSTANT_TYPE::SUBSET, &cb, sizeof(cb));
+			DrawScreen();
+		}
+
+		auto toSRV = CD3DX12_RESOURCE_BARRIER::Transition(
+			entry.normalMap->Resource.Get(),
+			D3D12_RESOURCE_STATE_RENDER_TARGET,
+			D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+		m_GraphicsCommandList->ResourceBarrier(1, &toSRV);
+	}
+
+	// --- Pass 3a: 縮小 min/max 中間パス (1024x1024 -> 128x128, R32G32_FLOAT) ---
+	if (entry.readbackBuffer) {
+		{
+			auto toRT = CD3DX12_RESOURCE_BARRIER::Transition(
+				m_FieldMinMaxMidRT->Resource.Get(),
+				D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+				D3D12_RESOURCE_STATE_RENDER_TARGET);
+			m_GraphicsCommandList->ResourceBarrier(1, &toRT);
+
+			D3D12_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(kFieldMinMaxMidResolution), static_cast<float>(kFieldMinMaxMidResolution), 0.0f, 1.0f };
+			D3D12_RECT     sc{ 0, 0, static_cast<LONG>(kFieldMinMaxMidResolution), static_cast<LONG>(kFieldMinMaxMidResolution) };
+			m_GraphicsCommandList->RSSetViewports(1, &vp);
+			m_GraphicsCommandList->RSSetScissorRects(1, &sc);
+			m_GraphicsCommandList->OMSetRenderTargets(1, &m_FieldMinMaxMidRT->RTVHandle, TRUE, nullptr);
+
+			if (SetPipelineState("FieldBakeMinMaxMid")) {
+				SetConstant(CONSTANT_TYPE::SUBSET, &cb, sizeof(cb));
+				DrawScreen();
+			}
+
+			auto toSRV = CD3DX12_RESOURCE_BARRIER::Transition(
+				m_FieldMinMaxMidRT->Resource.Get(),
+				D3D12_RESOURCE_STATE_RENDER_TARGET,
+				D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+			m_GraphicsCommandList->ResourceBarrier(1, &toSRV);
+		}
+
+		// --- Pass 3b: 縮小 min/max 最終パス (128x128 -> 32x32, R32G32_FLOAT) + Readback コピー ---
+		{
+			auto toRT = CD3DX12_RESOURCE_BARRIER::Transition(
+				m_FieldMinMaxRT->Resource.Get(),
+				D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+				D3D12_RESOURCE_STATE_RENDER_TARGET);
+			m_GraphicsCommandList->ResourceBarrier(1, &toRT);
+
+			D3D12_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(kFieldMinMaxResolution), static_cast<float>(kFieldMinMaxResolution), 0.0f, 1.0f };
+			D3D12_RECT     sc{ 0, 0, static_cast<LONG>(kFieldMinMaxResolution), static_cast<LONG>(kFieldMinMaxResolution) };
+			m_GraphicsCommandList->RSSetViewports(1, &vp);
+			m_GraphicsCommandList->RSSetScissorRects(1, &sc);
+			m_GraphicsCommandList->OMSetRenderTargets(1, &m_FieldMinMaxRT->RTVHandle, TRUE, nullptr);
+
+			if (SetPipelineState("FieldBakeMinMaxFinal")) {
+				SetTexture(TEXTURE_TYPE::BASE_COLOR, m_FieldMinMaxMidRT.get());
+				SetConstant(CONSTANT_TYPE::SUBSET, &cb, sizeof(cb));
+				DrawScreen();
+			}
+
+			auto toCopySrc = CD3DX12_RESOURCE_BARRIER::Transition(
+				m_FieldMinMaxRT->Resource.Get(),
+				D3D12_RESOURCE_STATE_RENDER_TARGET,
+				D3D12_RESOURCE_STATE_COPY_SOURCE);
+			m_GraphicsCommandList->ResourceBarrier(1, &toCopySrc);
+
+			CD3DX12_TEXTURE_COPY_LOCATION dst(entry.readbackBuffer.Get(), entry.readbackFootprint);
+			CD3DX12_TEXTURE_COPY_LOCATION src(m_FieldMinMaxRT->Resource.Get(), 0);
+			m_GraphicsCommandList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+
+			auto toSRV = CD3DX12_RESOURCE_BARRIER::Transition(
+				m_FieldMinMaxRT->Resource.Get(),
+				D3D12_RESOURCE_STATE_COPY_SOURCE,
+				D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+			m_GraphicsCommandList->ResourceBarrier(1, &toSRV);
+		}
+
+		entry.readbackState = FieldReadbackState::Recording;
+	} else {
+		entry.readbackState = FieldReadbackState::None;
+	}
+
+	entry.baked = true;
+	entry.pending = false;
+	entry.minMaxCells.clear();
+}
+
+void RenderManager::PollFieldBakeReadbacks()
+{
+	if (!m_Fence || m_FieldBakeCache.empty()) {
+		return;
+	}
+
+	const UINT64 completedValue = m_Fence->GetCompletedValue();
+	const unsigned int res = kFieldMinMaxResolution;
+
+	for (auto& kv : m_FieldBakeCache) {
+		FieldBakeEntry& entry = kv.second;
+		if (entry.readbackState != FieldReadbackState::Submitted || !entry.readbackBuffer) {
+			continue;
+		}
+		if (completedValue < entry.readbackFenceValue) {
+			continue;
+		}
+
+		D3D12_RANGE readRange{ 0, static_cast<SIZE_T>(entry.readbackSize) };
+		void* mapped = nullptr;
+		HRESULT hr = entry.readbackBuffer->Map(0, &readRange, &mapped);
+		if (FAILED(hr) || !mapped) {
+			Log::Write(Log::Level::Error, "Failed to map Field min/max readback buffer " + Log::FormatHresult(hr));
+			entry.readbackState = FieldReadbackState::None;
+			continue;
+		}
+
+		entry.minMaxCells.resize(static_cast<size_t>(res) * res);
+		const uint8_t* basePtr = static_cast<const uint8_t*>(mapped) + entry.readbackFootprint.Offset;
+		const UINT rowPitch = entry.readbackFootprint.Footprint.RowPitch;
+
+		for (unsigned int y = 0; y < res; ++y) {
+			const auto* row = reinterpret_cast<const DirectX::XMFLOAT2*>(basePtr + static_cast<size_t>(y) * rowPitch);
+			for (unsigned int x = 0; x < res; ++x) {
+				entry.minMaxCells[static_cast<size_t>(y) * res + x] = row[x];
+			}
+		}
+
+		D3D12_RANGE writtenRange{ 0, 0 };
+		entry.readbackBuffer->Unmap(0, &writtenRange);
+		entry.readbackState = FieldReadbackState::Ready;
+	}
+}
+
+bool RenderManager::TryGetBakedFieldHeightRange(int numVertexX, int numVertexY, const FieldBakeParams& params, int x0, int y0, int x1, int y1, float& outMinY, float& outMaxY) const
+{
+	if (numVertexX < 2 || numVertexY < 2) {
+		return false;
+	}
+
+	auto it = m_FieldBakeCache.find(MakeFieldBakeKey(numVertexX, numVertexY, params));
+	if (it == m_FieldBakeCache.end()) {
+		return false;
+	}
+
+	const FieldBakeEntry& entry = it->second;
+	if (entry.numVertexX != numVertexX ||
+		entry.numVertexY != numVertexY ||
+		entry.params != params ||
+		!entry.baked || entry.pending ||
+		entry.readbackState != FieldReadbackState::Ready ||
+		entry.numVertexX < 2 || entry.numVertexY < 2) {
+		return false;
+	}
+
+	const int res = static_cast<int>(kFieldMinMaxResolution);
+	if (entry.minMaxCells.size() < static_cast<size_t>(res) * res) {
+		return false;
+	}
+
+	if (x0 > x1) std::swap(x0, x1);
+	if (y0 > y1) std::swap(y0, y1);
+
+	const float invDomainX = 1.0f / static_cast<float>(entry.numVertexX - 1);
+	const float invDomainY = 1.0f / static_cast<float>(entry.numVertexY - 1);
+
+	const float u0 = std::clamp(static_cast<float>(x0) * invDomainX, 0.0f, 1.0f);
+	const float u1 = std::clamp(static_cast<float>(x1) * invDomainX, 0.0f, 1.0f);
+	const float v0 = std::clamp(static_cast<float>(y0) * invDomainY, 0.0f, 1.0f);
+	const float v1 = std::clamp(static_cast<float>(y1) * invDomainY, 0.0f, 1.0f);
+
+	// 1024 解像度のバイリニア補間（±0.5 テクセル）で隣接セルを跨ぐケースを確実に包含する
+	const float halfTexelInCells = (0.5f * static_cast<float>(res)) / static_cast<float>(kFieldBakeResolution) + 1e-4f;
+	const int cx0 = std::clamp(static_cast<int>(std::floor(u0 * res - halfTexelInCells)), 0, res - 1);
+	const int cx1 = std::clamp(static_cast<int>(std::floor(u1 * res + halfTexelInCells)), 0, res - 1);
+	const int cy0 = std::clamp(static_cast<int>(std::floor(v0 * res - halfTexelInCells)), 0, res - 1);
+	const int cy1 = std::clamp(static_cast<int>(std::floor(v1 * res + halfTexelInCells)), 0, res - 1);
+
+	float minY = (std::numeric_limits<float>::max)();
+	float maxY = std::numeric_limits<float>::lowest();
+
+	for (int cy = cy0; cy <= cy1; ++cy) {
+		for (int cx = cx0; cx <= cx1; ++cx) {
+			const DirectX::XMFLOAT2& cell = entry.minMaxCells[static_cast<size_t>(cy) * res + cx];
+			minY = (std::min)(minY, cell.x);
+			maxY = (std::max)(maxY, cell.y);
+		}
+	}
+
+	if (minY > maxY) {
+		return false;
+	}
+
+	outMinY = minY;
+	outMaxY = maxY;
+	return true;
 }
 
 

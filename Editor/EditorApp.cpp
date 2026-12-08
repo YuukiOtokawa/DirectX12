@@ -9,6 +9,7 @@
 #include "Editor/GUIController/ProjectWindowController.h"
 #include "Editor/GUIController/SceneViewWindowController.h"
 #include "Editor/GUIController/GameViewWindowController.h"
+#include "Editor/GUIController/GraphicsDebugWindowController.h"
 #include "Editor/GUIController/HierarchyWindowController.h"
 #include "Editor/GUIController/LogWindowController.h"
 #include "Editor/GUIController/InspectorWindowController.h"
@@ -362,12 +363,32 @@ namespace Editor {
 					renderManager.EndGpuScope();
 				};
 
+				const auto* gameViewWindow = m_WindowManager.FindWindow<GUIController::Window::GameViewWindowController>();
+				const auto* sceneViewWindow = m_WindowManager.FindWindow<GUIController::Window::SceneViewWindowController>();
+				const auto* debugWindow = m_WindowManager.FindWindow<GUIController::Window::GraphicsDebugWindowController>();
+
+				const bool isDebugWindowVisible = (debugWindow != nullptr && debugWindow->IsVisible());
+				const bool shouldRenderGameView =
+					(!gameViewWindow || gameViewWindow->IsVisible()) ||
+					(isDebugWindowVisible && m_DebugViewSource == DebugViewSource::GameView);
+				const bool shouldRenderSceneView =
+					(!sceneViewWindow || sceneViewWindow->IsVisible()) ||
+					(isDebugWindowVisible && m_DebugViewSource == DebugViewSource::SceneView);
+
 				if (m_DebugViewSource == DebugViewSource::GameView) {
-					renderSceneView();
-					renderGameView();
+					if (shouldRenderSceneView) {
+						renderSceneView();
+					}
+					if (shouldRenderGameView) {
+						renderGameView();
+					}
 				} else {
-					renderGameView();
-					renderSceneView();
+					if (shouldRenderGameView) {
+						renderGameView();
+					}
+					if (shouldRenderSceneView) {
+						renderSceneView();
+					}
 				}
 
 				// --- 3. ImGui Pass (To Back Buffer) ---

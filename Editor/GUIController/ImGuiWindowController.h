@@ -11,6 +11,7 @@ namespace GUIController::Gui {
 
 		protected:
 			bool m_IsActive = true;
+			bool m_WasVisibleLastFrame = true;
 			std::string m_WindowName;
 
 			uint32_t m_WindowID = 0;
@@ -34,6 +35,7 @@ namespace GUIController::Gui {
 			std::string GetName() { return m_WindowName; }
 			std::string GetWindowLabel() const { return m_WindowName + "###Window_" + std::to_string(m_WindowID); }
 			bool* GetIsActive() { return &m_IsActive; }
+			bool IsVisible() const { return m_IsActive && m_WasVisibleLastFrame; }
 		};
 }
 

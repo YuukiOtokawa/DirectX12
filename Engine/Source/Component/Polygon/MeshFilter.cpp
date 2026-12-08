@@ -15,19 +15,6 @@ namespace {
 			renderManager->DeferRelease(std::move(object));
 		}
 	}
-
-	// アップロードヒープのバッファへ CPU から書き込む
-	bool WriteBuffer(ID3D12Resource* resource, const void* data, size_t size) {
-		void* mapped = nullptr;
-		HRESULT hr = resource->Map(0, nullptr, &mapped);
-		if (FAILED(hr)) {
-			EngineCore::Log::Write(EngineCore::Log::Level::Error, "Failed to map mesh buffer " + EngineCore::Log::FormatHresult(hr));
-			return false;
-		}
-		memcpy(mapped, data, size);
-		resource->Unmap(0, nullptr);
-		return true;
-	}
 }
 
 EngineCore::General::MeshFilter::MeshFilter() = default;
@@ -111,16 +98,20 @@ void EngineCore::General::MeshFilter::SetVertexData(const char* FilePath, std::v
 	DeferRelease(std::move(m_IndexBuffer));
 
 	if (auto render = EngineCore::Render::RenderManager::GetInstance()) {
-		m_VertexBuffer = render->CreateVertexBuffer(sizeof(EngineCore::Render::Types::VERTEX), (unsigned int)vertices.size());
-		if (m_VertexBuffer && !WriteBuffer(m_VertexBuffer->Resource.Get(), vertices.data(), sizeof(EngineCore::Render::Types::VERTEX) * vertices.size())) {
-			m_VertexBuffer.reset(); // まだ GPU に使われていないので即解放してよい
+		if (!vertices.empty()) {
+			m_VertexBuffer = render->CreateStaticVertexBuffer(
+				sizeof(EngineCore::Render::Types::VERTEX),
+				static_cast<unsigned int>(vertices.size()),
+				vertices.data());
 		}
 
 		if (m_VertexBuffer && !indices.empty()) {
-			m_IndexBuffer = render->CreateIndexBuffer((unsigned int)indices.size());
-			if (!m_IndexBuffer || !WriteBuffer(m_IndexBuffer->Resource.Get(), indices.data(), sizeof(unsigned int) * indices.size())) {
-				m_IndexBuffer.reset();
-				m_VertexBuffer.reset();
+			m_IndexBuffer = render->CreateStaticIndexBuffer(
+				static_cast<unsigned int>(indices.size()),
+				indices.data());
+			if (!m_IndexBuffer) {
+				// CopyBufferRegion が記録済みの可能性があるため遅延解放する
+				DeferRelease(std::move(m_VertexBuffer));
 			}
 		}
 	}

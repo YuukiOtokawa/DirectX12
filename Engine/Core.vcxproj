@@ -179,6 +179,7 @@
     <ClInclude Include="Source\Scene\SceneSerializer.h" />
     <ClInclude Include="Source\Utility\RenderStats.h" />
     <ClInclude Include="Source\Utility\Profiler.h" />
+    <ClInclude Include="Source\Utility\Frustum.h" />
     <ClInclude Include="Source\Render\GpuProfiler.h" />
   </ItemGroup>
   <ItemGroup>
@@ -193,6 +194,10 @@
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="Shader\Field.hlsl">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
+    </FxCompile>
+    <FxCompile Include="Shader\FieldBake.hlsl">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
     </FxCompile>
